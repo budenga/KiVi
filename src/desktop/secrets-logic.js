@@ -47,12 +47,14 @@ export function withSecrets(s, secrets) {
 
 /**
  * Settings as they're stored: accounts with tokens lose them (when `available`),
- * and the secrets to write and to delete are worked out against `known`.
+ * and the secrets to write and to delete are worked out against `known`. An
+ * account whose write is in `pending` keeps its token in the stored copy.
  * @returns {{stored: object, write: Record<string, object>, remove: string[]}}
  */
-export function withoutSecrets(s, known, available) {
+export function withoutSecrets(s, known, available, pending = new Set()) {
   const write = {};
   const remove = [];
+  const kept = new Set();
   if (!available) return { stored: s, write, remove };
   const accounts = {};
   for (const [id, acc] of Object.entries(s.accounts ?? {})) {
@@ -61,9 +63,12 @@ export function withoutSecrets(s, known, available) {
       continue;
     }
     const { meta, secret } = splitAccount(acc);
-    accounts[id] = meta;
-    if (JSON.stringify(known[id]) !== JSON.stringify(secret)) write[id] = secret;
+    kept.add(id);
+    const changed = JSON.stringify(known[id]) !== JSON.stringify(secret);
+    if (changed) write[id] = secret;
+    // A write that is new or still in flight: the token stays in settings until it has succeeded (then the writer strips it).
+    accounts[id] = changed || pending.has(id) ? acc : meta;
   }
-  for (const id of Object.keys(known)) if (!accounts[id]?.inKeychain) remove.push(id);
+  for (const id of Object.keys(known)) if (!kept.has(id) && !accounts[id]?.inKeychain) remove.push(id);
   return { stored: s.accounts ? { ...s, accounts } : s, write, remove };
 }

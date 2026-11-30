@@ -145,7 +145,19 @@ static STATUS: OnceLock<Status> = OnceLock::new();
 
 #[tauri::command]
 pub async fn secret_status() -> Result<Status, String> {
-    tauri::async_runtime::spawn_blocking(|| STATUS.get_or_init(|| status_of(&Os, backend())).clone()).await.map_err(scrub)
+    // Only a working store is remembered: a keyring that was locked or not running yet is tried again on the next start.
+    tauri::async_runtime::spawn_blocking(|| {
+        if let Some(s) = STATUS.get() {
+            return s.clone();
+        }
+        let s = status_of(&Os, backend());
+        if s.available {
+            let _ = STATUS.set(s.clone());
+        }
+        s
+    })
+    .await
+    .map_err(scrub)
 }
 
 /// The stored values of `accounts` that exist: account name → value.

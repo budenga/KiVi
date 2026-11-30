@@ -129,7 +129,7 @@ export function refCompare(a, b) {
 // Desktop: open the credential store before any page code runs. This module is
 // imported by every page, so the top-level await here means tokens are in place
 // before the first request (a plain browser, and the headless tests, skip it).
-if (window.__TAURI__) {
+if (typeof window !== "undefined" && window.__TAURI__) {
   try {
     const { openVault } = await import("../desktop/secrets.js");
     vault = await openVault({ getRaw: rawSettings, saveRaw: writeSettings, toast });

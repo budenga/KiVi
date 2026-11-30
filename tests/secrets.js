@@ -44,7 +44,12 @@ check("withSecrets: account still in settings is untouched", withSecrets({ accou
 
 let r = withoutSecrets({ accounts: { github: full } }, {}, true);
 check("strip: a new token is written to the store", r.write, { github: secret });
-check("strip: and left out of settings", JSON.stringify(r.stored).includes('"T"'), false);
+check("strip: the token stays in settings until the write has succeeded", r.stored.accounts.github.token, "T");
+r = withoutSecrets({ accounts: { github: full } }, { github: secret }, true);
+check("strip: once it's known and nothing is pending it's left out of settings", JSON.stringify(r.stored).includes('"T"'), false);
+r = withoutSecrets({ accounts: { github: full } }, { github: secret }, true, new Set(["github"]));
+check("strip: a write still in flight keeps the token in settings", [r.stored.accounts.github.token, r.write, r.remove], ["T", {}, []]);
+r = withoutSecrets({ accounts: { github: full } }, {}, true);
 r = withoutSecrets({ accounts: { github: full } }, { github: secret }, true);
 check("strip: an unchanged token isn't written again", [r.write, r.remove], [{}, []]);
 r = withoutSecrets({ accounts: { github: { ...full, token: "T2" } } }, { github: secret }, true);
