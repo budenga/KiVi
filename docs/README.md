@@ -370,7 +370,7 @@ application*, any name and redirect URI, **Confidential unticked**, scopes
 For example a personal and a work account. **Add account…** in the account
 menu runs the normal sign-in; the account you were using stays saved, and the
 new one becomes active. The menu then lists the others as **Switch to
-*login*…**: switching changes what the gallery, pull requests and issues
+*login* (GitHub)** (or GitLab): switching changes what the gallery, pull requests and issues
 show to that account's, and renews its token if it has expired. **Sign out of
 *login*** removes that account (the next saved one becomes active).
 
@@ -390,7 +390,7 @@ show to that account's, and renews its token if it has expired. **Sign out of
   account's, so they stay whoever is active; one the active account can't see
   shows the usual "not found" note.
 - Each saved account has its own credential-store entry
-  (`app.kivi.desktop`, named `github:login`).
+  (service `app.kivi.desktop`, entry named `github:login`).
 
 ### Where KiVi keeps your sign-in
 
@@ -398,7 +398,7 @@ On the desktop app the tokens (access and refresh) are kept in your system's
 credential store, not in KiVi's settings file: the **Keychain** on macOS,
 **Credential Manager** on Windows, the **Secret Service** (GNOME Keyring,
 KDE Wallet's bridge) on Linux. The entry is named `app.kivi.desktop`, one per
-account. Settings → Sign-in app says which is in use.
+account. Settings → Sign-in app also says whether the store is in use.
 
 - **Signing out** deletes the entry. To remove it by hand: Keychain Access
   (search `app.kivi.desktop`), Credential Manager → Windows Credentials, or
@@ -431,7 +431,7 @@ For GitHub (about five minutes, free):
    **GitHub Apps** → **New GitHub App** (github.com/settings/apps/new).
 2. **GitHub App name**: unique on GitHub, for example `kivi-<your-name>`. The
    address of its page is the name in lower case with `-` for spaces
-   (`github.com/apps/kivi-your-name`): that is the *URL name*. **Homepage URL**:
+   (`github.com/apps/kivi-your-name`): that is the *URL name* (KiVi's field *App URL name*). **Homepage URL**:
    anything, for example the KiVi repository. Tick **Enable Device Flow**.
    Untick webhook **Active**. No callback URL is needed (it's ignored by
    device flow).
@@ -450,10 +450,12 @@ For GitHub (about five minutes, free):
 5. **Create GitHub App**, then copy the **Client ID** from its settings page
    (not the App ID: they're different numbers) and the URL name.
 6. In KiVi: account menu → **Settings** → **Sign-in app** → tick *Use my own
-   GitHub App*, paste both, **Save**. The app is used for **new** sign-ins:
+   GitHub App*, paste the Client ID into *Client ID* and the URL name into *App
+   URL name*, **Save**. The app is used for **new** sign-ins:
    an account already signed in keeps the app its token came from (a token
    belongs to the app that issued it), so sign in again to use your app.
-7. Sign in again. When it offers **Install on GitHub**, pick *Only select
+7. Sign in (account menu → **Add account…** if you're already signed in with
+   another app: that account stays saved). When it offers **Install on GitHub**, pick *Only select
    repositories* and choose the ones KiVi should read. They appear in Projects.
    **Repository access** in the account menu reopens that page later.
 
@@ -481,9 +483,17 @@ your app can't see it until someone with that right installs it. Three ways:
 2. **The owner's app**: the owner creates an app as above (*Any account* if you
    also want your own repositories), installs it on their repository and tells
    you its Client ID and URL name; you choose it in Settings → Sign-in app.
-   Trust stays with the owner. You can only use one app at a time.
+   Trust stays with the owner. Each account keeps the app it was signed in with,
+   so your own account and this one can both stay saved: pick the owner's app in
+   Settings → Sign-in app, then **Add account…** (see *Several accounts*).
 3. **An organisation** (the way for teams): keep the repository in a GitHub
-   organisation you both belong to; see *For organisations* below.
+   organisation you both belong to; an organisation owner installs one private
+   app on it and everyone chooses that app (see *For organisations* below).
+
+Which one: (1) for a single repository, quickly; (2) when the owner is happy
+to run an app; (3) for a team. GitLab has no apps to install: being a member
+of the project (Reporter or above) is enough. **Copy install link** appears in
+both Remote project… and Link to remote…
 
 #### For organisations
 
@@ -506,7 +516,10 @@ your app can't see it until someone with that right installs it. Three ways:
 #### If something doesn't work
 
 - **Install on GitHub shows "page not found"**: the app is private and you
-  aren't its owner. Use your own app (above).
+  aren't its owner. KiVi says so after signing in: choose **Set up my own
+  app…** (it opens Settings → Sign-in app) and follow *Your own sign-in app*;
+  **Install anyway** is only for the app's owner. The same advice appears as
+  **Use your own app** in the "not found" message of Remote project….
 - **macOS asks for keychain access after an update:** see *Where KiVi keeps your sign-in*; choose *Always Allow*.
 - **A private repository isn't found** in Remote project… or Link to remote…:
   your app isn't installed on it. Add it under **Repository access**; if

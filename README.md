@@ -240,8 +240,6 @@ The [user guide](docs/README.md) covers every feature in detail:
 
 ## Not done yet
 
-- The tokens and refresh tokens are kept in the app's local storage; a release
-  should keep them in the OS keychain, at least the long-lived refresh token.
 - Code signing, notarisation, file associations.
 
 ---
@@ -279,9 +277,9 @@ image, which can keep it busy. Tauri doesn't cross-compile. The pages
 are plain ES modules with no build step; `tools/build_web.py` (run by Tauri)
 copies them to `dist/web`.
 
-Settings and sign-in are kept per user (`%LOCALAPPDATA%\app.kivi.desktop` on
+Settings are kept per user (`%LOCALAPPDATA%\app.kivi.desktop` on
 Windows, `~/.local/share/app.kivi.desktop` on Linux,
-`~/Library/WebKit/app.kivi.desktop` on macOS), not next to the program.
+`~/Library/WebKit/app.kivi.desktop` on macOS), not next to the program; the sign-in tokens are in the system credential store (docs/README.md, *Where KiVi keeps your sign-in*).
 The Windows `.exe` needs the WebView2 runtime, which is part of Windows 11 and
 comes with Edge updates on Windows 10 (otherwise get the *Evergreen* runtime
 from Microsoft).
