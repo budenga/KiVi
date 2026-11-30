@@ -6,6 +6,10 @@ import { $, toast } from "../app/ui.js";
 import { initHeader } from "./account.js";
 import { localGitApi, mountGitMenu } from "./git.js";
 
+// ui.js waits for the credential store before the page modules run, so this module can run before main.js / diff.js
+// have created their page object: wait for it (they announce it with "kivi:page").
+if (isDesktop && !window.kivi && !window.kiviDiff) await new Promise((resolve) => window.addEventListener("kivi:page", resolve, { once: true }));
+
 if (isDesktop) {
   document.body.classList.add("desktop");
   routeExternalLinks();
