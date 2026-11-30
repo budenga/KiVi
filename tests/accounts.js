@@ -73,9 +73,10 @@ const two = addAccount(addAccount({}, "github", acct("a", "ta", 1)).settings, "g
 check("entries: active and saved", entries(two).map(([n]) => n), ["github", "github:a"]);
 let w = withoutSecrets(two, {}, true);
 check("both accounts' tokens go to the store", Object.keys(w.write).sort(), ["github", "github:a"]);
-check("none stays in settings", /"t[ab]"|"r-t[ab]"/.test(JSON.stringify(w.stored)), false);
+check("a new token stays in settings until its write succeeded", /"ta"/.test(JSON.stringify(w.stored)), true);
 const known = Object.fromEntries(Object.entries(w.write));
-check("joined back", withSecrets(w.stored, known).savedAccounts.github.a.token, "ta");
+check("none stays in settings once stored", /"t[ab]"|"r-t[ab]"/.test(JSON.stringify(withoutSecrets(two, known, true).stored)), false);
+check("joined back", withSecrets(withoutSecrets(two, known, true).stored, known).savedAccounts.github.a.token, "ta");
 check("nothing to write twice", [Object.keys(withoutSecrets(two, known, true).write), withoutSecrets(two, known, true).remove], [[], []]);
 const after = removeAccount(two, "github", "a");
 check("removing a saved account deletes its entry", withoutSecrets(after, known, true).remove, ["github:a"]);
