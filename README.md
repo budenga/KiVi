@@ -18,7 +18,7 @@ change as easy to review as a code change.
 - **Nothing to install.** One `.AppImage` on Linux, one `.exe` on Windows,
   one `.dmg` on macOS.
 - **No account needed to play around.** Public repositories work signed out;
-  sign in to GitHub or GitLab (one at a time) for private repositories and the
+  sign in to GitHub or GitLab (one at a time) for private repositories (tokens stay in your system's credential store) and the
   full review features.
 - **You are in control of access.** GitHub sign-in uses a GitHub App with
   fine-grained permissions, and you choose which repositories it can read;
@@ -393,6 +393,7 @@ gjs -m tests/gitlab.js
 gjs -m tests/models.js
 gjs -m tests/updates.js          # when an update check is due, which update is shown
 gjs -m tests/signin-app.js       # which sign-in app is used, sign-out on a change, not-found messages
+gjs -m tests/secrets.js          # splitting an account between settings and the credential store
 python3 -m unittest tests/test_update_manifest.py   # the updater's latest.json
 cargo test --manifest-path src-tauri/Cargo.toml --lib   # Rust side: model folders, git (needs dist/web: run tools/build_web.py once)
 
