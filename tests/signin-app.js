@@ -2,7 +2,7 @@
 // explanation a missing repository gets (gjs, no network).
 //   gjs -m tests/signin-app.js
 
-import { buildCustomApps, clientIdLooksOdd, mustSignOut, normaliseSlug, notFoundCase, pickApp, privateStepNeeded } from "../src/desktop/signin-app.js";
+import { buildCustomApps, clientIdLooksOdd, normaliseSlug, notFoundCase, pickApp, privateStepNeeded } from "../src/desktop/signin-app.js";
 
 let failures = 0;
 const check = (name, got, want) => {
@@ -37,14 +37,6 @@ check("built without slug never borrows the entered one", pickApp({ built: { cli
 check("empty custom is ignored", pickApp({ custom: { clientId: "  ", slug: "x" }, built }), { clientId: "Iv23-built", slug: "kivi", source: "built" });
 check("custom id is trimmed, slug normalised", pickApp({ custom: { clientId: " Iv23-mine ", slug: "https://github.com/apps/mine/installations/new" } }), { clientId: "Iv23-mine", slug: "mine", source: "custom" });
 check("non-string client id ignored", pickApp({ custom: { clientId: 5 }, built }).source, "built");
-
-// mustSignOut: only a recorded, different app.
-check("different app signs out", mustSignOut({ auth: { clientId: "A" } }, "B"), true);
-check("same app stays", mustSignOut({ auth: { clientId: "A" } }, "A"), false);
-check("legacy account without auth stays", mustSignOut({ token: "x", auth: null }, "B"), false);
-check("auth without a client id stays", mustSignOut({ auth: {} }, "B"), false);
-check("no account", mustSignOut(undefined, "B"), false);
-check("no app configured: nothing to compare", mustSignOut({ auth: { clientId: "A" } }, ""), false);
 
 // privateStepNeeded: the explanation only for a private built-in app not installed anywhere.
 check("private step: built, not installed, private", privateStepNeeded({ installed: false, source: "built", isPublic: false }), true);

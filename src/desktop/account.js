@@ -16,10 +16,11 @@
 import { $, escapeHtml, keychainProblem, settings, saveSettings, signedInForge, toast, tokenFor, tokensInKeychain } from "../app/ui.js";
 import { parseModelSource } from "../sources.js";
 import { FORGES, forge } from "../forge/index.js";
+import { listAccounts } from "./accounts-logic.js";
 import { buildCustomApps, clientIdLooksOdd, normaliseSlug } from "./signin-app.js";
 import { ICONS } from "./icons.js";
 import { checkNow, initUpdates, openUpdateDialog, updateState } from "./updates.js";
-import { appInstallUrl, chooseForge, dropStaleAccount, inspectKicad, OPEN_SETTINGS_HINT, pickFolder, signInApp, signInTo, signOut as signOutOf } from "./tauri.js";
+import { appInstallUrl, chooseForge, inspectKicad, OPEN_SETTINGS_HINT, pickFolder, signInApp, signInTo, signOut as signOutOf, switchAccount } from "./tauri.js";
 
 // Where KiCad usually is, as the path box's example and the folder picker's start.
 const KICAD_HINT = /Windows/.test(navigator.userAgent)
@@ -49,7 +50,7 @@ const SETTINGS_HTML = `
   <div class="muted settings-hint" id="set-kicad-status" aria-live="polite"></div>
   <div id="set-signin-app" tabindex="-1">
     <h3 class="settings-sub">Sign-in app</h3>
-    <p class="muted settings-hint">Use your own app to reach your private repositories: nobody else gets access through it.
+    <p class="muted settings-hint">The app for new sign-ins. Use your own to reach your private repositories: nobody else gets access through it. Accounts already signed in keep the app they used.
       <a href="${USER_GUIDE}#your-own-sign-in-app">How to create one</a></p>
     ${FORGES.map(
       (f) => `<div class="own-app" data-forge="${escapeHtml(f.id)}">
@@ -268,19 +269,6 @@ export function initHeader({ homeLinks = true, onAccountChange = () => location.
     }
     saveSettings({ ...rest, ...(linked && { kicad: linked }), customApps, schDark: $("#set-sch-dark").checked, modelSources: sources, loadModels: $("#set-load-models").checked, checkUpdates: $("#set-check-updates").checked });
     window.dispatchEvent(new Event("kivi:settings"));
-    // A token belongs to the app that issued it: another app means signing in again.
-    let signedOut = false;
-    for (const f of FORGES) {
-      try {
-        if (await dropStaleAccount(f)) {
-          signedOut = true;
-          toast(`Signed out of ${f.name}: sign in again to use your app`);
-        }
-      } catch (e) {
-        toast(`Couldn't check the sign-in app: ${e.message ?? e}`, true);
-      }
-    }
-    if (signedOut) onAccountChange();
   });
 
   // Settings → updates: the switch, which release feed this build follows, Check now.
@@ -365,6 +353,19 @@ export function initHeader({ homeLinks = true, onAccountChange = () => location.
     onAccountChange();
   }
 
+  /**
+   * Accounts saved before several were supported have no login or app on record:
+   * fill them in once the profile is known (the app is the one the token came
+   * from, which is all `auth.clientId` says; its URL name only if it's the one in use).
+   */
+  async function rememberAccount(f, me) {
+    const acc = settings().accounts?.[f.id];
+    if (!acc || (acc.login && acc.app)) return;
+    const now = await signInApp(f);
+    const app = acc.app ?? { clientId: acc.auth?.clientId ?? now.clientId, slug: acc.auth?.clientId === now.clientId ? now.slug : null, source: acc.auth?.clientId === now.clientId ? now.source : null };
+    saveSettings({ ...settings(), accounts: { ...settings().accounts, [f.id]: { ...acc, login: acc.login ?? me.login, app } } });
+  }
+
   async function renderAccount() {
     const settingsItem = ["gear", "Settings", "settings"];
     const signInItem = ["signIn", "Sign in", "signin"];
@@ -388,7 +389,7 @@ export function initHeader({ homeLinks = true, onAccountChange = () => location.
       } catch (e) {
         error = e;
       }
-      const signOutItem = ["signOut", "Sign out", "signout", null, f.id];
+      const signOutItem = ["signOut", me ? `Sign out of ${me.login}` : "Sign out", "signout", null, f.id];
       if (!me) {
         el.innerHTML = accountMenu(
           `<span class="tag warn">signed out</span>`,
@@ -397,13 +398,16 @@ export function initHeader({ homeLinks = true, onAccountChange = () => location.
           dot,
         );
       } else {
+        await rememberAccount(f, me);
         const access = await appInstallUrl(f);
+        const others = listAccounts(settings()).filter((a) => !a.active && a.login);
+        const otherItems = others.map((a) => ["person", `Switch to ${a.login} (${forge(a.forge).name})`, "switch", null, `${a.forge}:${a.login}`]);
         el.innerHTML = accountMenu(
-          `<img class="avatar" src="${escapeHtml(f.avatar(me.avatar, 64))}" alt=""><span class="account-login">${escapeHtml(me.login)}</span>`,
+          `<img class="avatar" src="${escapeHtml(f.avatar(me.avatar, 64))}" alt="${escapeHtml(`Signed in as ${me.login}`)}" title="${escapeHtml(`${me.login} on ${f.name}`)}"><span class="account-login">${escapeHtml(me.login)}</span>`,
           [
             {
               head: `<img class="avatar avatar-lg" src="${escapeHtml(f.avatar(me.avatar, 80))}" alt=""><div><strong>${escapeHtml(me.login)}</strong><span class="muted">${escapeHtml(me.name ? `${me.name} · ${f.name}` : f.name)}</span></div>`,
-              items: withUpdate([["person", `Your ${f.name} profile`, null, me.url], ...(access ? [["key", "Repository access", null, access]] : []), settingsItem]),
+              items: withUpdate([["person", `Your ${f.name} profile`, null, me.url], ...(access ? [["key", "Repository access", null, access]] : []), ...otherItems, ["signIn", "Add account…", "signin"], settingsItem]),
             },
           ],
           [signOutItem],
@@ -418,6 +422,17 @@ export function initHeader({ homeLinks = true, onAccountChange = () => location.
         if (b.dataset.act === "settings") openSettings();
         if (b.dataset.act === "update") openUpdateDialog();
         if (b.dataset.act === "signout") signOut(forge(b.dataset.forge));
+        if (b.dataset.act === "switch") {
+          const [forgeId, ...rest] = b.dataset.forge.split(":");
+          const login = rest.join(":");
+          switchAccount(forgeId, login).then(
+            () => {
+              toast(`Now using ${login}`);
+              onAccountChange();
+            },
+            (err) => toast(`Couldn't switch to ${login}: ${err.message ?? err}`, true),
+          );
+        }
       });
     }
   }

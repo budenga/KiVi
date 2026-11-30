@@ -32,18 +32,6 @@ export function pickApp({ custom, built, entered } = {}) {
 }
 
 /**
- * Whether a saved account must be signed out because the app that issued its
- * token isn't the one in use now. Accounts without a recorded app (earlier
- * versions) are left alone, and so is everything when no app is configured.
- * @param {{auth?: {clientId?: string}|null}|null|undefined} account
- * @param {string} effectiveClientId
- */
-export function mustSignOut(account, effectiveClientId) {
-  const had = account?.auth?.clientId;
-  return !!had && !!effectiveClientId && had !== effectiveClientId;
-}
-
-/**
  * The "private built-in app" explanation replaces the install step when the
  * App isn't installed anywhere, is the built-in one and GitHub says it's
  * private. Unknown (offline, rate limited) keeps the normal step.
