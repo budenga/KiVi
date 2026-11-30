@@ -281,9 +281,25 @@ function withAccount(s, id, acc) {
   return { ...s, accounts };
 }
 
+/**
+ * The gallery's caches hold repository names and facts learned with one account's token:
+ * dropped whenever the active account changes, so a private repository of one never
+ * shows for another (the lists are rebuilt from the new account's API answers).
+ */
+export function clearAccountCaches() {
+  try {
+    localStorage.removeItem("kivi.projectIndex");
+    localStorage.removeItem("kivi.kicadRepos");
+    for (const k of Object.keys(sessionStorage)) if (k.startsWith("kivi.")) sessionStorage.removeItem(k);
+  } catch {
+    // storage unavailable: nothing cached
+  }
+}
+
 /** Sign out of the active account of a forge (the next saved account, if any, becomes active). */
 export function signOut(f) {
   clearTimeout(refreshTimers.get(f.id));
+  clearAccountCaches();
   saveSettings(settings().accounts?.[f.id] ? removeActive(settings()) : settings());
 }
 
@@ -292,7 +308,10 @@ export function removeSavedAccount(forgeId, login) {
   const s = settings();
   const wasActive = activeOf(s)?.forge === forgeId && (activeOf(s).login ?? "").toLowerCase() === login.toLowerCase();
   saveSettings(removeAccount(s, forgeId, login));
-  if (wasActive) clearTimeout(refreshTimers.get(forgeId));
+  if (wasActive) {
+    clearTimeout(refreshTimers.get(forgeId));
+    clearAccountCaches();
+  }
   return wasActive;
 }
 
@@ -304,7 +323,13 @@ export function removeSavedAccount(forgeId, login) {
 export async function switchAccount(forgeId, login) {
   const f = forge(forgeId);
   for (const other of FORGES) clearTimeout(refreshTimers.get(other.id));
+  try {
+    await refreshing.get(forgeId); // the previous account's refresh finishes (and is saved) first
+  } catch {
+    // it logged its own failure
+  }
   saveSettings(activate(settings(), forgeId, login));
+  clearAccountCaches();
   return ensureFreshToken(f);
 }
 
@@ -343,12 +368,30 @@ export function ensureFreshToken(f = forge()) {
 /** Every signed-in forge's token, refreshed when needed (page load, window focus). */
 export const ensureFreshTokens = () => Promise.all(FORGES.map((f) => ensureFreshToken(f)));
 
+/**
+ * Save a refreshed (or refresh-dropped) version of `old` wherever that account is now: the active
+ * slot, or, if the user switched meanwhile, its saved slot. A refresh token is single-use, so the
+ * new one must never be thrown away. Returns false when the account is gone (signed out).
+ */
+function replaceAccount(f, old, next) {
+  const s = settings();
+  if (s.accounts?.[f.id]?.auth?.token === old.auth?.token) {
+    saveSettings(withAccount(s, f.id, next));
+    return true;
+  }
+  const by = s.savedAccounts?.[f.id] ?? {};
+  const key = Object.keys(by).find((k) => by[k]?.auth?.token === old.auth?.token);
+  if (!key) return false;
+  saveSettings({ ...s, savedAccounts: { ...s.savedAccounts, [f.id]: { ...by, [key]: next } } });
+  return true;
+}
+
 async function refreshIfNeeded(f) {
   const acc = settings().accounts?.[f.id];
   const auth = acc?.auth;
   if (!auth?.refreshToken || !auth.expires || auth.token !== acc.token) return acc?.token ?? null;
   if (Date.now() < auth.expires - MARGIN) return acc.token;
-  const dropRefresh = () => saveSettings(withAccount(settings(), f.id, { ...acc, auth: { ...auth, refreshToken: null } }));
+  const dropRefresh = () => replaceAccount(f, acc, { ...acc, auth: { ...auth, refreshToken: null } });
   if (auth.refreshExpires && Date.now() > auth.refreshExpires) {
     dropRefresh();
     return acc.token; // expired: the page shows "token rejected" and offers sign-in
@@ -356,10 +399,9 @@ async function refreshIfNeeded(f) {
   try {
     const res = await oauth(f.auth.tokenUrl, { client_id: auth.clientId, refresh_token: auth.refreshToken, grant_type: "refresh_token" });
     if (res.access_token) {
-      // The user may have signed out or switched app while this was in flight: don't bring the old account back.
-      if (settings().accounts?.[f.id]?.auth?.token !== auth.token) return tokenFor(f);
-      saveSettings(withAccount(settings(), f.id, account(res, auth.clientId)));
-      return res.access_token;
+      // Keeps the account's login and app; follows it if the user switched account while this was in flight.
+      const kept = replaceAccount(f, acc, { ...acc, ...account(res, auth.clientId) });
+      return kept && settings().accounts?.[f.id]?.auth?.token === res.access_token ? res.access_token : tokenFor(f);
     }
     if (f.auth.refreshRejected(res)) dropRefresh();
     console.warn(`${f.name} token refresh failed:`, res.error_description ?? res.error);
@@ -540,6 +582,7 @@ export async function signInTo(f) {
         const acc = { ...account(res, clientId), login: me?.login ?? null, app: { clientId, slug: app.slug, source: app.source } };
         const { settings: next, duplicate } = addAccount(settings(), f.id, acc);
         saveSettings(next);
+        clearAccountCaches();
         scheduleRefresh(f);
         toast(duplicate ? `Signed in to ${f.name} again as ${me.login}` : `Signed in to ${f.name}${me ? ` as ${me.login}` : ""}`);
         await offerInstall(f, dlg, step, go, res.access_token);

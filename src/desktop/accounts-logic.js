@@ -14,7 +14,7 @@ export const savedKey = (forgeId, login) => `${forgeId}:${login}`;
 
 /** Logins GitHub and GitLab can have; anything else is never saved (it couldn't be a store key). */
 export const validLogin = (forgeId, login) =>
-  typeof login === "string" && (forgeId === "gitlab" ? /^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$/ : /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/).test(login);
+  typeof login === "string" && (forgeId === "gitlab" ? /^[A-Za-z0-9_][A-Za-z0-9._-]{0,254}$/ : /^[A-Za-z0-9](?:[A-Za-z0-9_]|-(?=[A-Za-z0-9_])){0,38}$/).test(login); // GitHub: Enterprise Managed Users have "_"
 
 const lower = (s) => String(s).toLowerCase();
 

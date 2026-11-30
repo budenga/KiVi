@@ -62,9 +62,9 @@ check("removing nothing", logins(removeAccount(s, "github", "ghost")).length, 3)
 check("saved accounts are not signed in", Object.keys(s.accounts), ["github"]);
 
 // logins that can be credential-store names
-check("valid github logins", ["budenga", "a-b", "x1"].map((l) => validLogin("github", l)), [true, true, true]);
-check("invalid github logins", ["", "-a", "a_b", "a--", "a b", "../x", "a:b", "x".repeat(40), null].map((l) => validLogin("github", l)), [false, false, false, false, false, false, false, false, false]);
-check("gitlab logins allow . and _", [validLogin("gitlab", "first.last_x"), validLogin("gitlab", "a/b")], [true, false]);
+check("valid github logins", ["budenga", "a-b", "x1", "name_corp"].map((l) => validLogin("github", l)), [true, true, true, true]);
+check("invalid github logins", ["", "-a", "_a", "a--", "a b", "../x", "a:b", "x".repeat(40), null].map((l) => validLogin("github", l)), [false, false, false, false, false, false, false, false, false]);
+check("gitlab logins allow . and _", [validLogin("gitlab", "first.last_x"), validLogin("gitlab", "_x"), validLogin("gitlab", "a/b")], [true, true, false]);
 check("entry names", [savedKey("github", "budenga"), savedKey("gitlab", "me")], ["github:budenga", "gitlab:me"]);
 check("an invalid login isn't saved when its account is parked", logins(addAccount({ accounts: { github: acct("bad name", "t") } }, "github", acct("good", "u")).settings), ["github:good*"]);
 
