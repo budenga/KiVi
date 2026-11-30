@@ -13,7 +13,7 @@
 // Settings → KiCad links an installed KiCad (settings.kicad, from kicad_inspect):
 // "Open in KiCad" uses its program, and the 3D view its path variables.
 
-import { $, escapeHtml, settings, saveSettings, signedInForge, toast, tokenFor } from "../app/ui.js";
+import { $, escapeHtml, keychainProblem, settings, saveSettings, signedInForge, toast, tokenFor, tokensInKeychain } from "../app/ui.js";
 import { parseModelSource } from "../sources.js";
 import { FORGES, forge } from "../forge/index.js";
 import { buildCustomApps, clientIdLooksOdd, normaliseSlug } from "./signin-app.js";
@@ -68,6 +68,7 @@ const SETTINGS_HTML = `
       <div class="muted settings-hint" id="set-own-app-${escapeHtml(f.id)}-status" aria-live="polite"></div>
     </div>`,
     ).join("")}
+    <p class="muted settings-hint" id="set-keychain-note" aria-live="polite"></p>
   </div>
   <label class="check"><input type="checkbox" id="set-check-updates"> Check for updates</label>
   <div class="row between gap">
@@ -201,6 +202,11 @@ export function initHeader({ homeLinks = true, onAccountChange = () => location.
   const showOwn = (f) => ((ownBox(f).closest(".own-app").querySelector(".own-app-fields").hidden = !ownBox(f).checked));
   for (const f of FORGES) ownBox(f).addEventListener("change", () => showOwn(f));
   async function showApps() {
+    $("#set-keychain-note").textContent = tokensInKeychain()
+      ? "Your sign-in is kept in the system's credential store."
+      : keychainProblem()
+        ? "This system has no credential store available, so KiVi keeps your sign-in in its own storage."
+        : "";
     for (const f of FORGES) {
       const own = settings().customApps?.[f.id];
       ownBox(f).checked = !!own?.clientId;
