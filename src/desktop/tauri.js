@@ -4,7 +4,8 @@
 
 import { settings, saveSettings, signedInForge, toast, tokenFor } from "../app/ui.js";
 import { FORGES, forge } from "../forge/index.js";
-import { mustSignOut, normaliseSlug, notFoundCase, pickApp, privateStepNeeded } from "./signin-app.js";
+import { addAccount, activate, activeOf, appOf, removeAccount, removeActive } from "./accounts-logic.js";
+import { normaliseSlug, notFoundCase, pickApp, privateStepNeeded } from "./signin-app.js";
 
 const T = window.__TAURI__;
 export const isDesktop = !!T;
@@ -236,10 +237,20 @@ export async function signInApp(f) {
   });
 }
 
+/**
+ * The app the signed-in account of `f` uses: the one its token came from (each
+ * account remembers its own, so a work account can keep an organisation's app
+ * while new sign-ins use the one chosen in Settings), else the Settings choice.
+ */
+export async function activeApp(f) {
+  const acc = settings().accounts?.[f.id];
+  return appOf(acc, null) ?? (await signInApp(f));
+}
+
 /** The GitHub App's install / repository access page, or null if its URL name isn't known. */
 export async function appInstallUrl(f = forge()) {
   if (!f.auth.appSlugKey || !f.web.appInstall) return null;
-  const { slug } = await signInApp(f);
+  const { slug } = await activeApp(f);
   return slug ? f.web.appInstall(slug) : null;
 }
 
@@ -270,9 +281,31 @@ function withAccount(s, id, acc) {
   return { ...s, accounts };
 }
 
-/** Sign out of a forge. */
+/** Sign out of the active account of a forge (the next saved account, if any, becomes active). */
 export function signOut(f) {
-  saveSettings(withAccount(settings(), f.id, null));
+  clearTimeout(refreshTimers.get(f.id));
+  saveSettings(settings().accounts?.[f.id] ? removeActive(settings()) : settings());
+}
+
+/** Remove one saved or active account. Returns true when that was the active one. */
+export function removeSavedAccount(forgeId, login) {
+  const s = settings();
+  const wasActive = activeOf(s)?.forge === forgeId && (activeOf(s).login ?? "").toLowerCase() === login.toLowerCase();
+  saveSettings(removeAccount(s, forgeId, login));
+  if (wasActive) clearTimeout(refreshTimers.get(forgeId));
+  return wasActive;
+}
+
+/**
+ * Make a saved account the active one: its token is refreshed if it has
+ * expired, using the app it was signed in with. Nothing else uses two
+ * accounts at once. Resolves with the token (null if it can't be refreshed).
+ */
+export async function switchAccount(forgeId, login) {
+  const f = forge(forgeId);
+  for (const other of FORGES) clearTimeout(refreshTimers.get(other.id));
+  saveSettings(activate(settings(), forgeId, login));
+  return ensureFreshToken(f);
 }
 
 // Access is only through signing in. A token that didn't come from it (pasted
@@ -283,33 +316,6 @@ if (isDesktop) {
 }
 
 const refreshTimers = new Map();
-
-/**
- * Sign out of `f` when its saved account was signed in through another app
- * than the one in use now: a token belongs to the app that issued it, so after
- * the user picks their own app (or two builds sharing settings use different
- * ones) it would no longer match the app KiVi signs in and shows access for. Resolves true when it signed out.
- * @param {import("../forge/index.js").Forge} f
- */
-export async function dropStaleAccount(f) {
-  const acc = settings().accounts?.[f.id];
-  if (!acc || !mustSignOut(acc, (await signInApp(f)).clientId)) return false;
-  clearTimeout(refreshTimers.get(f.id));
-  signOut(f);
-  return true;
-}
-
-// At page load, before the first refresh (ensureFreshToken waits for it).
-const staleCheck = isDesktop
-  ? Promise.all(
-      FORGES.map((f) =>
-        dropStaleAccount(f).then(
-          (gone) => gone && toast(`Signed out of ${f.name}: this build uses another sign-in app. Sign in again`),
-          (e) => console.warn("sign-in app check failed:", e),
-        ),
-      ),
-    )
-  : Promise.resolve();
 
 const refreshing = new Map(); // forge id → Promise<token>
 const MARGIN = 10 * 60 * 1000; // refresh this long before expiry
@@ -338,7 +344,6 @@ export function ensureFreshToken(f = forge()) {
 export const ensureFreshTokens = () => Promise.all(FORGES.map((f) => ensureFreshToken(f)));
 
 async function refreshIfNeeded(f) {
-  await staleCheck;
   const acc = settings().accounts?.[f.id];
   const auth = acc?.auth;
   if (!auth?.refreshToken || !auth.expires || auth.token !== acc.token) return acc?.token ?? null;
@@ -399,8 +404,8 @@ const signinHtml = (f) => `
     <div class="signin-code mono" id="signin-code"></div>
     <p class="muted settings-hint" id="signin-status">Waiting for you to approve KiVi on ${escapeHtml(f.host)}…</p>
     ${
-      signedInForge() && signedInForge() !== f.id
-        ? `<p class="muted settings-hint">KiVi is signed in to one forge at a time: this signs you out of ${escapeHtml(forge(signedInForge()).name)}.</p>`
+      signedInForge()
+        ? `<p class="muted settings-hint">${escapeHtml(f.name)} approves the account you're signed in to in your browser. To add a different account, sign in to it on ${escapeHtml(f.host)} first (or use a private window). The account you're using now stays saved; one is active at a time.</p>`
         : ""
     }
   </div>
@@ -439,7 +444,7 @@ export function chooseForge() {
   dlg.id = "forge-chooser";
   dlg.innerHTML = `<form method="dialog" class="settings forge-chooser">
     <h2>Sign in</h2>
-    <p class="muted settings-hint">Choose where your projects are.${current ? ` KiVi is signed in to one at a time: you're signed in to ${escapeHtml(forge(current).name)} now.` : ""}</p>
+    <p class="muted settings-hint">Choose where your projects are.${current ? ` One account is active at a time; you're using ${escapeHtml(forge(current).name)} now and it stays saved.` : ""}</p>
     <div class="forge-choices">${FORGES.map(
       (f) => `<button type="submit" value="${escapeHtml(f.id)}" class="forge-choice"${f.id === current ? ' aria-current="true"' : ""}>
         <span class="forge-logo"><img alt="" src="${escapeHtml(f.web.logo)}" referrerpolicy="no-referrer"></span>
@@ -524,11 +529,19 @@ export async function signInTo(f) {
       if (cancelled) break;
       const res = await oauth(f.auth.tokenUrl, { client_id: clientId, device_code: code.device_code, grant_type: DEVICE_GRANT });
       if (res.access_token) {
-        // One forge at a time: this account replaces any other.
-        for (const other of FORGES) if (other !== f) clearTimeout(refreshTimers.get(other.id));
-        saveSettings({ ...settings(), accounts: { [f.id]: account(res, clientId) } });
+        // The account becomes the active one; the previous one stays saved (one active at a time).
+        for (const other of FORGES) clearTimeout(refreshTimers.get(other.id));
+        let me = null;
+        try {
+          me = await f.user(res.access_token);
+        } catch (e) {
+          console.warn("couldn't read the account's login:", e); // it's then saved without one: no switching to it later
+        }
+        const acc = { ...account(res, clientId), login: me?.login ?? null, app: { clientId, slug: app.slug, source: app.source } };
+        const { settings: next, duplicate } = addAccount(settings(), f.id, acc);
+        saveSettings(next);
         scheduleRefresh(f);
-        toast(`Signed in to ${f.name}`);
+        toast(duplicate ? `Signed in to ${f.name} again as ${me.login}` : `Signed in to ${f.name}${me ? ` as ${me.login}` : ""}`);
         await offerInstall(f, dlg, step, go, res.access_token);
         if (dlg.open) dlg.close();
         return res.access_token;
@@ -601,7 +614,7 @@ export async function notFoundHtml(f, nwo, verb) {
   const token = tokenFor(f);
   if (!token) return `${lead}, or it's private: sign in to ${escapeHtml(f.name)} to ${verb} it`;
   if (!f.auth.appSlugKey) return `${lead}, or this account can't see it`; // no install concept (GitLab)
-  const app = await signInApp(f);
+  const app = await activeApp(f);
   const isPublic = app.source === "built" && app.slug && f.appIsPublic ? await f.appIsPublic(app.slug) : null;
   let login = null;
   try {

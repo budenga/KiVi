@@ -5,11 +5,14 @@
 // Where there is no credential store (no keyring daemon, a plain browser) the
 // tokens stay in settings, as in earlier versions.
 
-import { needsMigration, splitAccount, withSecrets, withoutSecrets } from "./secrets-logic.js";
+import { entries, needsMigration, setEntry, splitAccount, withSecrets, withoutSecrets } from "./secrets-logic.js";
 
 const T = window.__TAURI__;
 const invoke = (cmd, args) => T.core.invoke(cmd, args);
 const FORGE_IDS = ["github", "gitlab"];
+// Entry names of every account in settings; the store can't be listed, so they're asked for by name.
+const namesIn = (s) => entries(s).map(([name]) => name);
+const validName = (id) => typeof id === "string" && FORGE_IDS.includes(id.split(":")[0]);
 
 const TIMEOUT = 5000;
 /** The store can stall (a locked keyring waiting for a prompt, no daemon to activate): after this long the page goes on without it. */
@@ -34,9 +37,8 @@ export async function openVault({ getRaw, saveRaw, toast }) {
   vault.error = vault.available ? null : status?.error ?? "no credential store";
   if (!vault.available) return vault;
 
-  const accountsOf = (s) => Object.keys(s.accounts ?? {}).filter((id) => FORGE_IDS.includes(id));
   try {
-    const got = (await within(invoke("secret_get_many", { accounts: FORGE_IDS }))) ?? {};
+    const got = (await within(invoke("secret_get_many", { accounts: namesIn(getRaw()) }))) ?? {};
     for (const [k, v] of Object.entries(got)) vault.secrets[k] = JSON.parse(v);
   } catch (e) {
     // Never print the error of a parse: it can quote the value. Tokens stay where they are rather than get lost.
@@ -56,8 +58,9 @@ export async function openVault({ getRaw, saveRaw, toast }) {
       try {
         await invoke("secret_set", { account: id, value: JSON.stringify(secret) });
         const raw = getRaw();
+        const acc = entries(raw).find(([name]) => name === id)?.[1];
         // Strip it from settings now, unless it changed again meanwhile (that write strips it).
-        if (raw.accounts?.[id]?.token === secret.token && vault.secrets[id] === secret) saveRaw({ ...raw, accounts: { ...raw.accounts, [id]: splitAccount(raw.accounts[id]).meta } });
+        if (acc?.token === secret.token && vault.secrets[id] === secret) saveRaw(setEntry(raw, id, splitAccount(acc).meta));
       } catch {
         console.warn(`couldn't store the ${id} sign-in in the credential store`);
         toast("Couldn't use the system credential store: your sign-in stays in KiVi's own storage", true);
@@ -93,7 +96,7 @@ export async function openVault({ getRaw, saveRaw, toast }) {
   try {
     T.event.listen("secrets-changed", async (e) => {
       const id = e.payload?.account;
-      if (!FORGE_IDS.includes(id) || pending.has(id)) return;
+      if (!validName(id) || pending.has(id)) return;
       try {
         const got = (await invoke("secret_get_many", { accounts: [id] })) ?? {};
         if (pending.has(id)) return;
@@ -108,22 +111,21 @@ export async function openVault({ getRaw, saveRaw, toast }) {
   }
 
   // Migration: tokens still in settings move to the store; they leave settings only once stored.
-  for (const id of accountsOf(getRaw())) {
-    const acc = getRaw().accounts[id];
+  for (const [name, acc] of entries(getRaw())) {
     if (!needsMigration(acc)) continue;
     const { meta, secret } = splitAccount(acc);
     try {
-      await invoke("secret_set", { account: id, value: JSON.stringify(secret) });
-      vault.secrets[id] = secret;
-      const now = getRaw();
-      if (now.accounts?.[id]?.token === acc.token) saveRaw({ ...now, accounts: { ...now.accounts, [id]: meta } });
+      await invoke("secret_set", { account: name, value: JSON.stringify(secret) });
+      vault.secrets[name] = secret;
+      const now = entries(getRaw()).find(([n]) => n === name)?.[1];
+      if (now?.token === acc.token) saveRaw(setEntry(getRaw(), name, meta));
     } catch {
-      console.warn(`couldn't move the ${id} sign-in to the credential store`); // settings untouched
+      console.warn(`couldn't move the ${name} sign-in to the credential store`); // settings untouched
     }
   }
   // An account that says it's in the store but isn't there: another window may have just stored it, so look again
   // before treating the store as reset (then it's signed out).
-  const missing = accountsOf(getRaw()).filter((id) => getRaw().accounts[id]?.inKeychain && !vault.secrets[id]);
+  const missing = entries(getRaw()).filter(([name, acc]) => acc?.inKeychain && !vault.secrets[name]).map(([name]) => name);
   if (missing.length) {
     try {
       const again = (await within(invoke("secret_get_many", { accounts: missing }))) ?? {};
@@ -131,13 +133,9 @@ export async function openVault({ getRaw, saveRaw, toast }) {
     } catch {
       console.warn("couldn't read the credential store again");
     }
-    const now = getRaw();
-    const gone = missing.filter((id) => !vault.secrets[id]);
-    if (gone.length) {
-      const accounts = { ...now.accounts };
-      for (const id of gone) delete accounts[id];
-      saveRaw({ ...now, accounts });
-    }
+    let now = getRaw();
+    for (const name of missing) if (!vault.secrets[name]) now = setEntry(now, name, null);
+    saveRaw(now);
   }
   return vault;
 }
