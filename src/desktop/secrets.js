@@ -26,7 +26,7 @@ export async function openVault({ getRaw, saveRaw, toast }) {
   }
   vault.available = !!status?.available; // the mock answers null: no store
   vault.backend = status?.backend ?? null;
-  vault.error = status?.error ?? (status ? null : "no credential store");
+  vault.error = vault.available ? null : status?.error ?? "no credential store";
   if (!vault.available) return vault;
 
   const accountsOf = (s) => Object.keys(s.accounts ?? {}).filter((id) => FORGE_IDS.includes(id));
