@@ -390,18 +390,19 @@ export function initHeader({ homeLinks = true, onAccountChange = () => location.
         error = e;
       }
       const signOutItem = ["signOut", me ? `Sign out of ${me.login}` : "Sign out", "signout", null, f.id];
+      // Other saved accounts stay reachable even when the active one's token was rejected.
+      const others = listAccounts(settings()).filter((a) => !a.active && a.login);
+      const otherItems = others.map((a) => ["person", `Switch to ${a.login} (${forge(a.forge).name})`, "switch", null, `${a.forge}:${a.login}`]);
       if (!me) {
         el.innerHTML = accountMenu(
           `<span class="tag warn">signed out</span>`,
-          [{ head: `<div><strong>${escapeHtml(f.name)} ended the sign-in</strong><span class="muted">${escapeHtml(error.message)}</span></div>`, items: withUpdate([["signIn", "Sign in again", "signin", null, f.id], settingsItem]) }],
+          [{ head: `<div><strong>${escapeHtml(f.name)} ended the sign-in</strong><span class="muted">${escapeHtml(error.message)}</span></div>`, items: withUpdate([["signIn", "Sign in again", "signin", null, f.id], ...otherItems, settingsItem]) }],
           [signOutItem],
           dot,
         );
       } else {
         await rememberAccount(f, me);
         const access = await appInstallUrl(f);
-        const others = listAccounts(settings()).filter((a) => !a.active && a.login);
-        const otherItems = others.map((a) => ["person", `Switch to ${a.login} (${forge(a.forge).name})`, "switch", null, `${a.forge}:${a.login}`]);
         el.innerHTML = accountMenu(
           `<img class="avatar" src="${escapeHtml(f.avatar(me.avatar, 64))}" alt="${escapeHtml(`Signed in as ${me.login}`)}" title="${escapeHtml(`${me.login} on ${f.name}`)}"><span class="account-login">${escapeHtml(me.login)}</span>`,
           [
