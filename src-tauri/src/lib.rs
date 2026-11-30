@@ -6,6 +6,7 @@ mod git;
 mod git_http;
 mod kicad;
 mod picker;
+mod secrets;
 mod update;
 
 use std::path::{Path, PathBuf};
@@ -275,6 +276,10 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            secrets::secret_status,
+            secrets::secret_get_many,
+            secrets::secret_set,
+            secrets::secret_delete,
             picker::pick_folder,
             open_folder,
             list_folder,

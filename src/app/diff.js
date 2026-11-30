@@ -678,4 +678,7 @@ class DiffApp {
   }
 }
 
-if (typeof document !== "undefined" && document.querySelector("#diff-main")) window.kiviDiff = new DiffApp();
+if (typeof document !== "undefined" && document.querySelector("#diff-main")) {
+  window.kiviDiff = new DiffApp();
+  window.dispatchEvent(new Event("kivi:page")); // desktop.js waits for it (ui.js's start-up await can let it run first)
+}

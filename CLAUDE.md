@@ -240,6 +240,26 @@ README doesn't: conventions, environment and pitfalls.
   remote…, including "Copy install link for the owner" for repositories
   someone else owns. User guide: `docs/README.md` → Your own sign-in app.
   Roadmap (managed config, GHES, SAML, several accounts) is not implemented.
+- **Tokens in the OS credential store** (`src-tauri/src/secrets.rs`, `keyring`
+  3: Keychain / Credential Manager / Secret Service; service
+  `app.kivi.desktop`, one entry per account named `<forge>` or
+  `<forge>:<login>`, JSON `{token, authToken, refreshToken}`; commands
+  `secret_status`, `secret_get_many`, `secret_set`, `secret_delete`, event
+  `secrets-changed` with the account name only; names validated, 16 KB cap,
+  errors never carry the value; the `Store` trait lets `cargo test` use an
+  in-memory store, since the OS stores aren't exercised by tests). JS:
+  `src/app/ui.js` ends with a top-level `await` that opens the store
+  (`src/desktop/secrets.js`, desktop only) before any page code runs, so
+  `settings()` returns accounts with tokens joined in and `saveSettings()`
+  strips them again (`tokenFor` and all callers unchanged; decisions in the
+  pure `secrets-logic.js`). Settings keep `inKeychain: true` plus the
+  non-secret fields. Tokens still in settings are migrated (removed only
+  after stored); no store (probe fails, browser) = tokens stay in settings;
+  a failed write puts the account back in settings; an `inKeychain` account
+  missing from the store is signed out. macOS: ad-hoc signed, so after an
+  update macOS may ask once for keychain access (expected, not observed).
+  Linux needs a running Secret Service; the AppImage must not crash without
+  one (the probe fails and the fallback applies).
 - **Sign-in is the only way to give access** (the user's choice, for GitLab
   too): there's no token field.
 - Status: the dialog flow was tested headless with a mocked `window.__TAURI__`
@@ -644,6 +664,7 @@ gjs -m tests/gitlab.js                       # GitLab adapter, mocked
 gjs -m tests/models.js                       # 3D model path resolution order
 gjs -m tests/updates.js                      # update check throttle, skip, switched off
 gjs -m tests/signin-app.js                   # sign-in app choice, sign-out on change, not-found cases
+gjs -m tests/secrets.js                      # account split between settings and the credential store
 python3 -m unittest tests/test_update_manifest.py   # the updater's latest.json writer
 cargo test --manifest-path src-tauri/Cargo.toml --lib   # Rust: model folders, git (needs dist/web)
 tests/smoke.sh                               # pages load cleanly, viewer opens pic_programmer (~15 s)
@@ -793,7 +814,6 @@ isn't (API 404 signed out, checked 2026-10-30). The README's quick start uses
 
 ## Not done yet
 
-- Tokens are in localStorage, not the OS keychain.
 - No text merge of a file changed on both sides (on purpose: KiCad files
   don't merge reliably); Pull offers moving the commits to a new branch instead.
 - No code signing, notarisation or file associations.

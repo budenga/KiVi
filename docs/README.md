@@ -366,6 +366,28 @@ application*, any name and redirect URI, **Confidential unticked**, scopes
   minutes); a big repository is listed 100 files per request.
 - Only gitlab.com for now, not self-hosted GitLab servers.
 
+### Where KiVi keeps your sign-in
+
+On the desktop app the tokens (access and refresh) are kept in your system's
+credential store, not in KiVi's settings file: the **Keychain** on macOS,
+**Credential Manager** on Windows, the **Secret Service** (GNOME Keyring,
+KDE Wallet's bridge) on Linux. The entry is named `app.kivi.desktop`, one per
+account. Settings → Sign-in app says which is in use.
+
+- **Signing out** deletes the entry. To remove it by hand: Keychain Access
+  (search `app.kivi.desktop`), Credential Manager → Windows Credentials, or
+  Seahorse / KDE Wallet.
+- **Moving from an earlier version:** the first start moves an existing
+  sign-in into the store, and only removes it from settings once it's stored.
+- **No credential store** (a Linux session without a keyring daemon, a locked
+  or broken store): KiVi keeps working as before, with the tokens in its own
+  storage, and Settings says so. A sign-in is never lost because of it.
+- **macOS asks for keychain access after an update:** KiVi is only ad-hoc
+  signed, so macOS may see each new version as a different program and ask once
+  ("KiVi wants to use your confidential information…"). *Always Allow* stops it
+  until the next update. (Expected from how macOS identifies unsigned apps;
+  not yet observed.)
+
 ### Your own sign-in app
 
 KiVi's official builds sign in through KiVi's own GitHub App, which is
@@ -459,6 +481,7 @@ your app can't see it until someone with that right installs it. Three ways:
 
 - **Install on GitHub shows "page not found"**: the app is private and you
   aren't its owner. Use your own app (above).
+- **macOS asks for keychain access after an update:** see *Where KiVi keeps your sign-in*; choose *Always Allow*.
 - **A private repository isn't found** in Remote project… or Link to remote…:
   your app isn't installed on it. Add it under **Repository access**; if
   someone else owns it, see *Repositories shared with you*.
