@@ -172,5 +172,5 @@ function setUpViewer() {
   const hash = new URLSearchParams(location.hash.slice(1));
   const fromHash = hash.get("folder");
   const opt = (k) => hash.get(k) ?? undefined;
-  if (fromHash) show(fromHash, { project: opt("project"), tab: opt("tab"), file: opt("file"), thread: opt("thread") }, hash.get("commit"));
+  if (fromHash) show(fromHash, { project: opt("project"), tab: opt("tab"), file: opt("file"), thread: opt("thread"), sel: opt("sel") }, hash.get("commit"));
 }

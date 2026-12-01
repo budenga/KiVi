@@ -13,6 +13,7 @@
 import { escapeHtml, settings, toast, tokenFor } from "../app/ui.js";
 import { FORGES, forge, forgeNames, parseRepoKey, repoKey } from "../forge/index.js";
 import { findProjects } from "../project.js";
+import { chipsHtml, searchProjects } from "../search/parts.js";
 import { cloneProject, forgetSync, knownSync, linkProject, localCopy, localViewUrl, syncState, unlinkLocalCopy } from "./git.js";
 import { kicadAction, openInKicad, projectPath } from "./tauri.js";
 import { addLocalProject, adoptLinkedFolders, linkLocalProject, localProjects, readLocalBoard, removeLocalProject } from "./local-projects.js";
@@ -167,6 +168,63 @@ async function idb(mode, fn) {
   }
 }
 
+// ---- parts index (part search) ---------------------------------------------------------
+// The thumbnail worker returns each board's parts while it renders it, so the
+// index costs no requests of its own. Keyed like the thumbnails (blob SHA, or
+// path+size+time for local boards); it holds parts only, never tokens. Search
+// results come from the gallery's own projects, so another account's
+// repositories can't show up.
+
+/** Bump when extractParts changes what it returns: older lists are then rebuilt. */
+const PARTS_VERSION = 1;
+let partsDb = null;
+function partsStore() {
+  if (!partsDb) {
+    partsDb = new Promise((resolve, reject) => {
+      const req = indexedDB.open("kivi-parts", 1);
+      req.onupgradeneeded = () => req.result.createObjectStore("parts");
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    partsDb.catch(() => (partsDb = null)); // a failed open isn't remembered: try again next time
+  }
+  return partsDb;
+}
+const partsIndex = new Map(); // thumbnail key → [{r, v, f, m}]
+let partsLoaded = null;
+/** Read the stored parts lists into memory (once). */
+function loadParts() {
+  return (partsLoaded ??= (async () => {
+    try {
+      const d = await partsStore();
+      await new Promise((resolve, reject) => {
+        const store = d.transaction("parts", "readonly").objectStore("parts");
+        const keys = store.getAllKeys(), vals = store.getAll();
+        vals.onsuccess = () => {
+          // Records are {v: version, parts}; other versions (or the first format) are rebuilt as the boards are seen.
+          keys.result.forEach((k, i) => vals.result[i]?.v === PARTS_VERSION && Array.isArray(vals.result[i].parts) && partsIndex.set(k, vals.result[i].parts));
+          resolve();
+        };
+        vals.onerror = () => reject(vals.error);
+      });
+    } catch {
+      /* no IndexedDB: the index lasts for this page only */
+    }
+  })());
+}
+/** Remember a board's parts (successes only; an empty list is a real answer for a board without parts). */
+async function putParts(k, parts) {
+  if (!Array.isArray(parts)) return;
+  partsIndex.set(k, parts);
+  window.dispatchEvent(new CustomEvent("kivi:parts"));
+  try {
+    const d = await partsStore();
+    d.transaction("parts", "readwrite").objectStore("parts").put({ v: PARTS_VERSION, parts }, k);
+  } catch {
+    /* kept in memory only */
+  }
+}
+
 /** Board SVG from a worker of its own, ended afterwards: frees the parse's memory, and a slow board can't hold up the others. */
 function renderInWorker(text, name) {
   const worker = new Worker(new URL("./thumb-worker.js", import.meta.url), { type: "module" });
@@ -223,6 +281,25 @@ function pump() {
 /** The thumbnail cache key: the board's git blob SHA on its forge, or its path, size and time on disk. */
 const thumbKey = (p) => p.pcbSha ?? p.pcbStamp ?? null;
 
+const partsJobs = new Set();
+/** Fill the parts index for a board whose thumbnail came from the cache. Failures are not remembered. */
+async function indexPartsOf(p, k) {
+  await loadParts();
+  if (partsIndex.has(k) || partsJobs.has(k)) return;
+  partsJobs.add(k);
+  try {
+    await limited(async () => {
+      const r = p.local ? null : parseRepoKey(p.repoKey);
+      const text = p.local ? await readLocalBoard(p) : await r.forge.source({ owner: r.owner, repo: r.repo, ref: p.branch, token: tokenFor(r.forge) }).readText(p.pcb);
+      await putParts(k, (await renderInWorker(text, p.pcb)).parts);
+    });
+  } catch (e) {
+    console.warn("parts index:", p.pcb, e);
+  } finally {
+    partsJobs.delete(k);
+  }
+}
+
 /** Object URL of a project's board thumbnail (cached, rendered on first use). */
 function thumbnail(p) {
   const k = thumbKey(p);
@@ -230,11 +307,14 @@ function thumbnail(p) {
   if (!thumbJobs.has(k)) {
     const job = (async () => {
       let blob = await idb("readonly", (s) => s.get(k));
+      if (blob) indexPartsOf(p, k); // a thumbnail cached before the index existed (or lost its parts): read the board again for them, in the background
       if (!blob) {
         blob = await limited(async () => {
           const r = p.local ? null : parseRepoKey(p.repoKey);
           const text = p.local ? await readLocalBoard(p) : await r.forge.source({ owner: r.owner, repo: r.repo, ref: p.branch, token: tokenFor(r.forge) }).readText(p.pcb);
-          return rasterize(await renderInWorker(text, p.pcb));
+          const done = await renderInWorker(text, p.pcb);
+          await putParts(k, done.parts);
+          return rasterize(done);
         });
         await idb("readwrite", (s) => s.put(blob, k));
       }
@@ -381,6 +461,15 @@ function localCardHtml(p) {
   </li>`;
 }
 
+/** The matching parts of a search hit, each opening the board with that part selected (`sel=`). */
+function partHitsEl(card, hit) {
+  const base = card.querySelector(".project-title a")?.getAttribute("href") ?? "";
+  const el = document.createElement("div");
+  el.className = "part-hits";
+  el.innerHTML = chipsHtml(hit, base, escapeHtml);
+  return el;
+}
+
 /** The sync icon: grey without a local copy, else the last known state (checked after rendering). */
 function syncIconHtml(p, local) {
   const known = local ? knownSync(p.repoKey) : { color: "grey", title: "Not on this computer: Download or Link it from the ⋯ menu" };
@@ -464,19 +553,30 @@ export function initProjects({ grid, status, filter, add = null, onWatched = nul
     return out.sort((a, b) => b.pushed.localeCompare(a.pushed) || where(a).localeCompare(where(b)) || file(a).localeCompare(file(b)));
   }
 
+  let lastPartsSig = "";
+  /** What a re-render would change in a part search: which projects match, how often, how many boards are unread. */
+  const partsSig = (found, unindexed) => `${found.map((h) => `${h.project.key}:${h.count}`).join(",")}|${unindexed}`;
   function render() {
     renderQueued = false;
     const all = projects();
     byKey = new Map(all.map((p) => [p.key, p]));
     const q = filter.value.trim().toLowerCase();
-    const shown = q ? all.filter((p) => `${p.name} ${p.nwo ?? p.folder} ${p.dir ?? ""} ${p.local ? "" : forge(p.forge).name}`.toLowerCase().includes(q)) : all;
+    // Part search: projects whose indexed board has a matching part come first, with the parts they matched.
+    const found = searchProjects(all, partsIndex, q, thumbKey);
+    const hitsOf = new Map(found.map((h) => [h.project.key, h]));
+    const named = (p) => `${p.name} ${p.nwo ?? p.folder} ${p.dir ?? ""} ${p.local ? "" : forge(p.forge).name}`.toLowerCase().includes(q);
+    const shown = q ? [...found.map((h) => h.project), ...all.filter((p) => !hitsOf.has(p.key) && named(p))] : all;
+    const unindexed = q ? all.filter((p) => p.pcb && !tooBig(p) && !partsIndex.has(thumbKey(p))).length : 0;
     observer.disconnect();
     more.disconnect();
     const page = shown.slice(0, limit);
-    grid.innerHTML =
+    lastPartsSig = partsSig(found, unindexed);
+    const rows =
       page.map(cardHtml).join("") +
-        (shown.length > page.length ? `<li class="project-more"><button type="button" class="btn">Show more (${shown.length - page.length} left)</button></li>` : "") ||
-      `<li class="muted project-empty">${all.length ? "No project matches the filter" : scan ? "Looking for KiCad projects…" : "No KiCad projects found"}</li>`;
+      (shown.length > page.length ? `<li class="project-more"><button type="button" class="btn">Show more (${shown.length - page.length} left)</button></li>` : "");
+    grid.innerHTML =
+      (q && unindexed ? `<li class="muted project-empty part-note">Searching parts of the boards seen so far: ${unindexed} not indexed yet (a board is read when its card is shown).</li>` : "") +
+      (rows || `<li class="muted project-empty">${all.length ? "No project matches the filter" : scan ? "Looking for KiCad projects…" : "No KiCad projects found"}</li>`);
     const moreRow = grid.querySelector(".project-more");
     if (moreRow) {
       moreRow.querySelector("button").addEventListener("click", () => {
@@ -487,6 +587,8 @@ export function initProjects({ grid, status, filter, add = null, onWatched = nul
     }
     for (const card of grid.querySelectorAll(".project-card")) {
       const p = byKey.get(card.dataset.key);
+      const hit = hitsOf.get(card.dataset.key);
+      if (hit) card.querySelector(".project-info")?.append(partHitsEl(card, hit));
       if (thumbKey(p) && !tooBig(p) && !thumbUrls.has(thumbKey(p))) observer.observe(card);
     }
     updateSyncIcons(grid);
@@ -509,6 +611,21 @@ export function initProjects({ grid, status, filter, add = null, onWatched = nul
   });
   const queueRender = () => !renderQueued && (renderQueued = true) && requestAnimationFrame(render);
 
+  // Parts arrive as boards are rendered (and from the stored index at start).
+  loadParts().then(queueRender);
+  // Boards arrive in bursts: at most one check per 500 ms, and the grid is rebuilt only when the search result changed.
+  let partsTimer = null;
+  window.addEventListener("kivi:parts", () => {
+    if (partsTimer || !filter.value.trim()) return;
+    partsTimer = setTimeout(() => {
+      partsTimer = null;
+      const q = filter.value.trim().toLowerCase();
+      if (!q) return;
+      const all = projects();
+      const unindexed = all.filter((p) => p.pcb && !tooBig(p) && !partsIndex.has(thumbKey(p))).length;
+      if (partsSig(searchProjects(all, partsIndex, q, thumbKey), unindexed) !== lastPartsSig) queueRender();
+    }, 500);
+  });
   filter.addEventListener("input", () => {
     limit = PAGE;
     render();

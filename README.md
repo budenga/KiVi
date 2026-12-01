@@ -309,6 +309,7 @@ device-flow endpoints don't send CORS headers, so sign-in requests run in Rust
 index.html              viewer
 diff.html               visual diff
 inbox.html              home screen (projects, pull requests, issues)
+src/search/parts.js     part search: parts of a board, matching and ranking (no DOM)
 src/sexpr.js            S-expression parser (+ tree helpers)
 src/geom.js             matrices, arcs, bounding boxes
 src/text.js             text layout (KiCad metrics, markup, escapes)
@@ -342,7 +343,7 @@ src/desktop/
   inbox.js, desktop.css home screen: view switch, pull/merge requests, issues
   card-zoom.js          Ctrl + wheel resizes the gallery's cards
   projects.js           project gallery: repository scan, caches, cards
-  thumb-worker.js       board thumbnails (parse + render off the main thread)
+  thumb-worker.js       board thumbnails and parts list (parse + render off the main thread)
   git.js                local copies: download/link, branch and history menus, commit, push, pull
   add-project.js        the "+" menu: local project, remote project (settings `watchRepos`)
   local-projects.js     local project folders in the gallery, Link to remote…
@@ -416,6 +417,7 @@ gjs -m tests/bom.js              # BOM model on the demos, BOM diff cases (also:
 gjs -m tests/sourcing.js         # distributor data: prices at a quantity, combining providers, cost delta, cached lookup
 gjs -m tests/checklist.js        # review checklists: format, templates, GitHub/GitLab mocks (also: node)
 gjs -m tests/history.js          # part and net history (also: node tests/history.js)
+gjs -m tests/search.js           # part search: parts of the demo boards, matching, ranking (also: node tests/search.js)
 python3 -m unittest tests/test_update_manifest.py   # the updater's latest.json
 python3 -m unittest tests/test_kivi_checks.py       # the CI checks comment script
 gjs -m tests/checks.js            # ERC/DRC reports and their comparison (also: node tests/checks.js)

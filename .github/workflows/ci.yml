@@ -83,6 +83,7 @@ jobs:
           gjs -m tests/sourcing.js
           gjs -m tests/checklist.js
           gjs -m tests/history.js
+          gjs -m tests/search.js
 
       - name: Parse and render all KiCad demos
         run: gjs -m tests/run.js
