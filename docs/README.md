@@ -616,3 +616,27 @@ GitLab (`group/sub/project`, or `https://gitlab.com/group/project/-/tree/<ref>/<
   version is downloaded and rendered once. Boards over 30 MB aren't previewed.
 - The grid renders 48 cards at a time and adds more as you scroll. A
   rate-limit error stops the scan and keeps what it found.
+
+## The web viewer
+
+`python3 tools/build_web.py --web` builds `dist/web-public/`: the viewer
+(`index.html`), the visual diff (`diff.html`) and a landing page (`start.html`) that
+takes `owner/repo`, `group/sub/project` or an address on github.com or gitlab.com
+and opens the viewer on it. Opening the viewer without an address goes to the
+landing page. It is **read-only and for public repositories**: a browser can't
+sign in (the forges' device-flow endpoints don't allow cross-origin requests), so
+private repositories, writing review comments or issues, the home screen, local
+folders and linking KiCad stay in the desktop app. The page says so in a banner,
+and "sign in to comment" prompts say to use the desktop app. Models come from the
+web sources only. Each page has a Content-Security-Policy `<meta>` equal to the
+desktop app's (scripts only from the page itself, no `eval`; connections over
+HTTPS), no tokens are stored or sent, and external links use `rel="noopener"`.
+
+Serve the folder with any static server (`python3 -m http.server --directory
+dist/web-public`). Unauthenticated requests to GitHub are limited to 60 an hour
+per address, so opening several big repositories in a row can run into it.
+
+CI builds it on every change and keeps it as the artifact `kivi-web-public`. Publishing
+on GitHub Pages is separate and **off**: the `pages` job runs only when the
+repository variable `KIVI_PAGES` is `true` (and Pages is set to "GitHub Actions"
+in the repository's settings).

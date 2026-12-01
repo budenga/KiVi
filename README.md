@@ -211,7 +211,21 @@ version and, if you can, the file. Good to know before you start:
 ## Using KiVi
 
 The [user guide](docs/README.md) covers every feature in detail:
-[Projects](docs/README.md#projects) · [Schematic, PCB and 3D](docs/README.md#schematic-pcb-and-3d) · [Visual diff](docs/README.md#visual-diff) · [Pull requests](docs/README.md#pull-requests) · [Review comments on pull requests](docs/README.md#review-comments-on-pull-requests) · [Change requests as issues](docs/README.md#change-requests-as-issues) · [Local copies, branches and pushing](docs/README.md#local-copies-branches-and-pushing) · [Linking KiCad](docs/README.md#linking-kicad) · [Updates](docs/README.md#updates) · [Signing in to GitHub and GitLab](docs/README.md#signing-in-to-github-and-gitlab) · [Your own sign-in app](docs/README.md#your-own-sign-in-app) · [Links into the viewer](docs/README.md#links-into-the-viewer) · [How the gallery stays fast](docs/README.md#how-the-gallery-stays-fast).
+[Projects](docs/README.md#projects) · [Schematic, PCB and 3D](docs/README.md#schematic-pcb-and-3d) · [Visual diff](docs/README.md#visual-diff) · [Pull requests](docs/README.md#pull-requests) · [Review comments on pull requests](docs/README.md#review-comments-on-pull-requests) · [Change requests as issues](docs/README.md#change-requests-as-issues) · [Local copies, branches and pushing](docs/README.md#local-copies-branches-and-pushing) · [Linking KiCad](docs/README.md#linking-kicad) · [Updates](docs/README.md#updates) · [Signing in to GitHub and GitLab](docs/README.md#signing-in-to-github-and-gitlab) · [Your own sign-in app](docs/README.md#your-own-sign-in-app) · [Links into the viewer](docs/README.md#links-into-the-viewer) · [How the gallery stays fast](docs/README.md#how-the-gallery-stays-fast) · [The web viewer](docs/README.md#the-web-viewer).
+
+## Web viewer
+
+The same pages also run in a plain browser as a **read-only viewer** of public
+repositories: `python3 tools/build_web.py --web` writes `dist/web-public/`
+(a landing page, `start.html`, where you enter `owner/repo` or a GitHub or
+GitLab address, plus the viewer and visual diff). Limits, shown in the page: public
+repositories only and signed out (the forges' device-flow endpoints don't answer
+cross-origin requests, so a browser can't sign in), no review comments or issues
+written, no home screen, local folders or KiCad linking. Every page carries the
+desktop app's Content-Security-Policy as a `<meta>`. CI builds it on every
+change (artifact `kivi-web-public`) and can publish it on GitHub Pages, off
+unless the repository variable `KIVI_PAGES` is `true`
+([details](docs/README.md#the-web-viewer)).
 
 ## Known limitations
 
@@ -304,6 +318,7 @@ device-flow endpoints don't send CORS headers, so sign-in requests run in Rust
 index.html              viewer
 diff.html               visual diff
 inbox.html              home screen (projects, pull requests, issues)
+src/web/                the web build's start page, banner and address parsing (tools/build_web.py --web)
 src/sexpr.js            S-expression parser (+ tree helpers)
 src/geom.js             matrices, arcs, bounding boxes
 src/text.js             text layout (KiCad metrics, markup, escapes)
@@ -399,7 +414,9 @@ gjs -m tests/signin-app.js       # which sign-in app is used, sign-out on a chan
 gjs -m tests/secrets.js          # splitting an account between settings and the credential store
 gjs -m tests/accounts.js         # saved accounts: add, switch, remove, one active
 gjs -m tests/generation.js       # a list render never writes after a newer one started
+gjs -m tests/web.js              # the web viewer's address box (also: node tests/web.js)
 python3 -m unittest tests/test_update_manifest.py   # the updater's latest.json
+python3 -m unittest tests/test_build_web.py         # the web build: files, CSP, noopener links, no tokens
 cargo test --manifest-path src-tauri/Cargo.toml --lib   # Rust side: model folders, git (needs dist/web: run tools/build_web.py once)
 
 # Render a file to SVG
@@ -453,7 +470,8 @@ ok    diff
    from the Actions cache (keyed on `tests/kicad-demos.txt`, so they're
    downloaded only when the list changes or the cache expired after 7 unused
    days), then runs the unit tests (including the `latest.json` writer's), the full demo sweep and `tests/smoke.sh`.
-2. **Rust tests**, alongside: `cargo test` on the Rust side, with the Rust
+2. **Web viewer build** (`dist/web-public`, uploaded as an artifact) and an optional **Pages deploy** job that runs only when the repository variable `KIVI_PAGES` is `true`.
+3. **Rust tests**, alongside: `cargo test` on the Rust side, with the Rust
    build cached, and a check that `THIRD-PARTY-NOTICES.md` is up to date. All
    three builds below wait for both test jobs.
 3. **Build (Linux)**, only for tags and manual runs (*Run workflow* on the

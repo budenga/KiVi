@@ -1,0 +1,15 @@
+/* The web build (tools/build_web.py --web): read-only banner and the start page. */
+.web-banner { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 6px 16px; font-size: 12.5px; background: var(--surface-2, #21262d); border-bottom: 1px solid var(--border, #30363d); color: var(--muted, #8b949e); }
+.web-banner strong { color: var(--text, #e6edf3); font-weight: 600; }
+.web-banner a { color: var(--accent, #f0a63b); }
+.web-banner button { margin-left: auto; }
+[data-web] #comment-mode { display: none !important; }
+body.start { overflow: auto; }
+.start-main { max-width: 640px; margin: 48px auto; padding: 0 16px; }
+.start-main h1 { font-size: 24px; margin: 0 0 8px; }
+.start-form { margin: 24px 0 12px; }
+.start-form .row { display: flex; gap: 8px; }
+.start-form input { flex: 1; min-width: 0; }
+.start-error { color: #e8873a; font-size: 13px; }
+.web-limits { margin-top: 32px; padding: 12px 14px; border: 1px solid var(--border, #30363d); border-radius: 6px; font-size: 13px; color: var(--muted, #8b949e); }
+.web-limits a { color: var(--accent, #f0a63b); }

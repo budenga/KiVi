@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KiVi — KiCad projects in the browser</title>
+<link rel="stylesheet" href="src/app/style.css">
+<link rel="stylesheet" href="src/web/web.css">
+<script type="module" src="src/app/logo.js"></script>
+<script type="module" src="src/web/start.js"></script>
+</head>
+<body class="start">
+<header class="top">
+  <a class="brand" href="start.html" aria-label="KiVi home">
+    <img class="brand-mark" src="assets/kivi-logo.svg" width="28" height="25" alt="">
+    KiVi
+  </a>
+</header>
+<main class="start-main">
+  <h1>Look at a KiCad project in your browser</h1>
+  <p class="muted">Schematic, board, 3D, BOM and visual diffs of public GitHub and GitLab repositories. Nothing is uploaded and nothing needs signing in.</p>
+  <form id="open-form" class="start-form" autocomplete="off">
+    <label class="field-label" for="repo">Repository</label>
+    <div class="row gap">
+      <input id="repo" class="input" placeholder="owner/repo, or a github.com / gitlab.com address" spellcheck="false" autofocus>
+      <button class="btn primary" type="submit">Open</button>
+    </div>
+    <p id="repo-error" class="start-error" role="alert" hidden></p>
+  </form>
+  <p class="muted">Try <a href="index.html#gh=greatscottgadgets/hackrf">greatscottgadgets/hackrf</a>, or <a href="index.html#gl=riglol/lapod">riglol/lapod</a> on GitLab.</p>
+  <aside class="web-limits">
+    <strong>Read-only: public repositories.</strong>
+    Private repositories, review comments, pull request inboxes, local folders and KiCad linking are in the
+    <a href="https://github.com/XyleMora/KiVi/releases" target="_blank" rel="noopener">desktop app</a>.
+  </aside>
+</main>
+</body>
+</html>
