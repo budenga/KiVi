@@ -11,10 +11,10 @@ const T = window.__TAURI__;
 const invoke = (cmd, args) => T.core.invoke(cmd, args);
 const FORGE_IDS = ["github", "gitlab"];
 
-const TIMEOUT = 5000;
-/** The store can stall (a locked keyring waiting for a prompt, no daemon to activate): after this long the page goes on without it. */
-const within = (promise) =>
-  Promise.race([promise, new Promise((_, reject) => setTimeout(() => reject(new Error("the credential store didn't answer")), TIMEOUT))]);
+// No time limit on the store: on macOS the first read after an update waits for the user to answer the
+// keychain prompt, and giving up then (or reading again) would only raise another prompt. The Rust side
+// reads the store once per run and answers every later call from memory (secrets.rs), so only the very first
+// call of a run can be slow.
 
 /**
  * Probe the store, read the secrets, migrate tokens still in settings.
@@ -25,7 +25,7 @@ export async function openVault({ getRaw, saveRaw, toast }) {
   const vault = { available: false, error: null, secrets: {}, join: (s) => withSecrets(s, vault.secrets), strip: null };
   let status = null;
   try {
-    status = await within(invoke("secret_status"));
+    status = await invoke("secret_status");
   } catch (e) {
     status = { available: false, error: String(e) };
   }
@@ -35,7 +35,7 @@ export async function openVault({ getRaw, saveRaw, toast }) {
 
   const accountsOf = (s) => Object.keys(s.accounts ?? {}).filter((id) => FORGE_IDS.includes(id));
   try {
-    const got = (await within(invoke("secret_get_many", { accounts: FORGE_IDS }))) ?? {};
+    const got = (await invoke("secret_get_many", { accounts: FORGE_IDS })) ?? {};
     for (const [k, v] of Object.entries(got)) vault.secrets[k] = JSON.parse(v);
   } catch (e) {
     // Never print the error of a parse: it can quote the value. Tokens stay where they are rather than get lost.
@@ -120,23 +120,14 @@ export async function openVault({ getRaw, saveRaw, toast }) {
       console.warn(`couldn't move the ${id} sign-in to the credential store`); // settings untouched
     }
   }
-  // An account that says it's in the store but isn't there: another window may have just stored it, so look again
-  // before treating the store as reset (then it's signed out).
-  const missing = accountsOf(getRaw()).filter((id) => getRaw().accounts[id]?.inKeychain && !vault.secrets[id]);
-  if (missing.length) {
-    try {
-      const again = (await within(invoke("secret_get_many", { accounts: missing }))) ?? {};
-      for (const [k, v] of Object.entries(again)) vault.secrets[k] = JSON.parse(v);
-    } catch {
-      console.warn("couldn't read the credential store again");
-    }
+  // An account that says it's in the store but isn't there (the store was reset): signed out. All windows share
+  // the Rust side's one read of the store, so there's no other window to wait for.
+  const gone = accountsOf(getRaw()).filter((id) => getRaw().accounts[id]?.inKeychain && !vault.secrets[id]);
+  if (gone.length) {
     const now = getRaw();
-    const gone = missing.filter((id) => !vault.secrets[id]);
-    if (gone.length) {
-      const accounts = { ...now.accounts };
-      for (const id of gone) delete accounts[id];
-      saveRaw({ ...now, accounts });
-    }
+    const accounts = { ...now.accounts };
+    for (const id of gone) delete accounts[id];
+    saveRaw({ ...now, accounts });
   }
   return vault;
 }
