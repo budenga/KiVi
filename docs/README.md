@@ -411,9 +411,6 @@ store is in use.
   or Seahorse / KDE Wallet.
 - **Moving from an earlier version:** the first start moves an existing
   sign-in into the store, and only removes it from settings once it's stored.
-  Test builds that kept all accounts in one item (`accounts`) are split into
-  per-account items; the old item is deleted only after every account was
-  written.
 - **No credential store** (a Linux session without a keyring daemon, a locked
   or broken store, an item the store refuses): KiVi keeps working as before,
   with the tokens in its own storage, and Settings says so. A sign-in is never
