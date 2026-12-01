@@ -382,11 +382,13 @@ account. Settings → Sign-in app says which is in use.
 - **No credential store** (a Linux session without a keyring daemon, a locked
   or broken store): KiVi keeps working as before, with the tokens in its own
   storage, and Settings says so. A sign-in is never lost because of it.
-- **macOS asks for keychain access after an update:** KiVi is only ad-hoc
-  signed, so macOS may see each new version as a different program and ask once
-  ("KiVi wants to use your confidential information…"). *Always Allow* stops it
-  until the next update. (Expected from how macOS identifies unsigned apps;
-  not yet observed.)
+- **macOS asks for keychain access after an update:** Apple's support pages say
+  an app that was changed or updated after it was granted access is asked
+  again, with *Allow Once*, *Always Allow* or *Deny*. KiVi is only ad-hoc
+  signed, so every new build is a different program to macOS and may ask once
+  after an update; *Always Allow* stops it until the next one. Not observed with
+  KiVi yet (a first run after signing in asked nothing). If you choose *Deny*,
+  KiVi can't read its sign-in and shows you as signed out: sign in again.
 
 ### Your own sign-in app
 
