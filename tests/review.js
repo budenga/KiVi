@@ -287,7 +287,7 @@ const DEMO = kicadDemos("pic_programmer");
 // ---- the forge interface ----
 {
   // Every member of the Forge typedef in src/forge/index.js, so an adapter can be checked against it.
-  const MEMBERS = ["id", "name", "host", "hashKey", "parseSpec", "ownsUrl", "open", "source", "repo", "listRepos", "tree", "branches", "commits", "compare", "pullRequest", "pullFiles", "searchPullRequests", "searchIssues", "reviews", "issues", "user", "gitAuthor", "avatar", "web", "auth"];
+  const MEMBERS = ["id", "name", "host", "hashKey", "parseSpec", "ownsUrl", "open", "source", "repo", "listRepos", "tree", "branches", "commits", "compare", "pullRequest", "pullFiles", "searchPullRequests", "searchIssues", "reviews", "issues", "checklistTemplates", "checklistProgress", "user", "gitAuthor", "avatar", "web", "auth"];
   for (const f of FORGES) {
     const missing = MEMBERS.filter((m) => f[m] === undefined);
     check(!missing.length, `${f.id} implements the forge interface${missing.length ? ` (missing ${missing.join(", ")})` : ""}`);

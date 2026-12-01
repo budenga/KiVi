@@ -98,11 +98,11 @@ function prRow(it) {
   const { nwo, forge: f } = it;
   const diff = `diff.html#${new URLSearchParams({ [f.hashKey]: nwo, pr: String(it.number) })}`;
   const hw = `index.html#${new URLSearchParams({ [f.hashKey]: nwo, pr: `${nwo}#${it.number}` })}`;
-  return `<li class="pr-row" data-key="${escapeHtml(it.key)}" data-number="${it.number}">
+  return `<li class="pr-row" data-key="${escapeHtml(it.key)}" data-number="${it.number}" data-comments="${it.comments ?? 0}" data-updated="${escapeHtml(it.updatedAt ?? "")}">
     <img class="avatar" src="${escapeHtml(f.avatar(it.avatar, 48))}" alt="" title="${escapeHtml(it.author)}">
     <div class="pr-body">
       <div class="pr-title"><a href="${escapeHtml(diff)}">${escapeHtml(it.title)}</a>${it.draft ? ' <span class="tag">draft</span>' : ""}</div>
-      <div class="pr-meta muted"><span class="mono">${escapeHtml(nwo)}${f.words.prRef(it.number)}</span> · ${escapeHtml(it.author)} · updated ${ago(it.updatedAt)} · <span class="kicad-badge">checking files…</span></div>
+      <div class="pr-meta muted"><span class="mono">${escapeHtml(nwo)}${f.words.prRef(it.number)}</span> · ${escapeHtml(it.author)} · updated ${ago(it.updatedAt)} · <span class="kicad-badge">checking files…</span><span class="checklist-badge"></span></div>
     </div>
     <div class="pr-actions">
       <a class="btn small primary" href="${escapeHtml(diff)}">Visual diff</a>
@@ -110,6 +110,63 @@ function prRow(it) {
       ${forgeButton(it)}
     </div>
   </li>`;
+}
+
+/**
+ * "· checklist 7/15" on a row whose pull request has a KiVi checklist. One
+ * request per row, only for those with comments (no comment, no checklist),
+ * and cached per update time so a refresh costs nothing.
+ */
+async function checkChecklist(row) {
+  const badge = row.querySelector(".checklist-badge");
+  if (!badge || !Number(row.dataset.comments)) return;
+  const { forge: f, owner, repo } = parseRepoKey(row.dataset.key);
+  const n = Number(row.dataset.number);
+  const key = `kivi.checklist:${row.dataset.key}#${n}:${row.dataset.updated ?? ""}`;
+  let p = null;
+  try {
+    p = JSON.parse(sessionStorage.getItem(key));
+  } catch {
+    /* no cache */
+  }
+  if (!p) {
+    try {
+      p = await f.checklistProgress(owner, repo, n, tokenFor(f));
+    } catch {
+      return; // unknown: say nothing (never cached)
+    }
+    if (p === undefined) return; // not asked (signed out): unknown, never cached as "none"
+    try {
+      sessionStorage.setItem(key, JSON.stringify(p ?? { none: true }));
+    } catch {
+      /* full or blocked */
+    }
+  }
+  if (p?.total) {
+    badge.textContent = ` · checklist ${p.done}/${p.total}`;
+    badge.classList.toggle("done", p.done === p.total);
+    badge.title = `KiVi checklist: ${p.done} of ${p.total} done`;
+  }
+}
+
+/**
+ * Checklist badges, three requests at a time. Signed out on GitHub (60 requests an
+ * hour per address, shared with everything else) only the first few rows are asked.
+ */
+const SIGNED_OUT_CHECKLISTS = 5;
+let signedOutChecked = 0;
+async function checkChecklists(rows) {
+  const queue = [...rows];
+  const worker = async () => {
+    for (let row; (row = queue.shift()); ) {
+      if (!tokenFor(parseRepoKey(row.dataset.key).forge)) {
+        if (signedOutChecked >= SIGNED_OUT_CHECKLISTS) continue;
+        signedOutChecked++;
+      }
+      await checkChecklist(row).catch(() => {});
+    }
+  };
+  await Promise.all([worker(), worker(), worker()]);
 }
 
 /** Mark each row with how many KiCad files the PR changes (a few at a time; see pr-files.js). */
@@ -169,6 +226,7 @@ async function renderLists() {
     const notes = errors.map((e) => `<li class="muted">${escapeHtml(e)}</li>`).join("");
     ul.innerHTML = items.length || notes ? items.map(prRow).join("") + notes : `<li class="muted">None</li>`;
     checkKicadFiles([...ul.querySelectorAll(".pr-row")]);
+    checkChecklists([...ul.querySelectorAll(".pr-row")]);
   }
 }
 

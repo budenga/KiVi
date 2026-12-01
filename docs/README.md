@@ -294,6 +294,39 @@ comments only to signed-in users, also on public projects: signed out, the
 panel says so instead of listing them. Commenting needs the Developer role on
 the project (Reporter can read).
 
+### Review checklists
+
+A pull (merge) request can carry **one KiVi checklist**: an ordinary conversation
+comment made of Markdown task items (`- [ ] …`, which GitHub and GitLab render
+and let anyone tick) with a hidden marker that tells KiVi it is a checklist. In
+the review panel, **Add a checklist…** offers six built-in templates (Schematic,
+Layout, Power, EMC and ESD, Manufacturing (DFM), Release; about ten short prompts
+each) and your repository's own. Ticking an item edits the comment, after
+reading it again, so a tick someone else made a moment earlier stays; if the
+item has gone because the comment was edited, nothing is overwritten and you
+are told. Progress ("✓ 7/15") shows in the panel's header, and on the pull
+request's row on the home screen ("checklist 7/15", one request per request that
+has comments, cached until it changes). Signed out, a checklist is read-only.
+Adding and ticking needs what comments already need (GitHub: pull requests and
+issues write; GitLab: Developer on the project).
+
+Your own templates are Markdown files in `.kivi/checklists/` of the repository
+(read at the pull request's head commit):
+
+```markdown
+# Bench bring-up
+
+## Power
+- [ ] Rails measured unloaded
+- [ ] Current limit set to 100 mA
+
+## Comms
+- [ ] RS-485 loopback
+```
+
+`# Title` names it, `## Section` headings group items, and every list item is a
+task (an existing `[x]` is reset). The file name (without `.md`) is its id.
+
 ## Change requests as issues
 
 Outside a pull request (a branch of a GitHub or GitLab project, or a local

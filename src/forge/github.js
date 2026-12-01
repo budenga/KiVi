@@ -9,6 +9,7 @@
 
 import { COMPARED, SOURCE_FILES } from "../project.js";
 import { ISSUE_LABEL, LABEL_COLOUR, LABEL_DESCRIPTION, closingNumbers, comment, encodeBody, issueThread } from "../review.js";
+import { TEMPLATE_DIR, decodeChecklist, isChecklist, parseTemplate } from "../checklist.js";
 
 const API = "https://api.github.com";
 const WEB = "https://github.com";
@@ -692,6 +693,43 @@ export class GitHubReviews {
     return closingNumbers(pr.body);
   }
 
+  /** The pull request's KiVi checklist comment: {id, body, url, author}, or null. */
+  loadChecklist() {
+    return findChecklist(this.owner, this.repo, this.pr, this.token, this.fetch);
+  }
+
+  /** Post a checklist comment (`body` from encodeChecklist). */
+  async createChecklist(body) {
+    return checklistRecord(await this.request("POST", `/repos/${this.owner}/${this.repo}/issues/${this.pr}/comments`, { body }));
+  }
+
+  /**
+   * Change a checklist comment: it is read again first and `edit(body)` makes
+   * the new text from what's there now, so a tick someone else made meanwhile
+   * stays. `edit` returns null when its item is gone (the comment was edited).
+   */
+  async updateChecklist(id, edit) {
+    const path = `/repos/${this.owner}/${this.repo}/issues/comments/${id}`;
+    // GitHub has no precondition on edits: read back after writing and, if another edit slipped in between, apply ours again.
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const now = await this.request("GET", path);
+      const next = edit(now.body ?? "");
+      if (next === null) throw new Error("The checklist was edited meanwhile; reload to see it as it is now");
+      if (next === now.body) return checklistRecord(now);
+      const saved = await this.request("PATCH", path, { body: next });
+      const check = await this.request("GET", path);
+      if ((check.body ?? "") === next) return checklistRecord(saved);
+    }
+    throw new Error("The checklist keeps changing; try again");
+  }
+
+  /** Whether the signed-in user may edit this checklist comment: its author, or someone with write access to the repository. */
+  async canEditChecklist(rec) {
+    if (!this.token) return false;
+    const [me, repo] = await Promise.all([this.request("GET", "/user"), this.request("GET", `/repos/${this.owner}/${this.repo}`)]);
+    return (!!rec.author && rec.author.toLowerCase() === String(me.login ?? "").toLowerCase()) || !!repo.permissions?.push;
+  }
+
   /** Make the pull request close issue `n` when merged: "Fixes #n" at the end of its description. */
   async addClosingIssue(n) {
     const pr = await this.request("GET", `/repos/${this.owner}/${this.repo}/pulls/${this.pr}`); // the description as it is now
@@ -699,6 +737,46 @@ export class GitHubReviews {
     if (closingNumbers(body).has(n)) return;
     await this.request("PATCH", `/repos/${this.owner}/${this.repo}/pulls/${this.pr}`, { body: `${body ? `${body}\n\n` : ""}${github.words.closes(n)}` });
   }
+}
+
+/** A conversation comment as a checklist record: {id, body, url, author}. */
+const checklistRecord = (c) => ({ id: c.id, body: c.body ?? "", url: c.html_url, author: c.user?.login ?? null });
+
+/** The pull request's KiVi checklist (its first comment with the marker), or null. At most 3 pages of 100 comments. */
+async function findChecklist(owner, repo, pr, token, fetchFn = null) {
+  for (let page = 1; page <= 3; page++) {
+    const batch = await request(`/repos/${owner}/${repo}/issues/${pr}/comments?per_page=100&page=${page}`, { token, fetch: fetchFn });
+    const hit = batch.findLast((c) => isChecklist(c.body)); // the newest real one
+    if (hit) return checklistRecord(hit);
+    if (batch.length < 100) return null;
+  }
+  throw new Error("This pull request has too many comments to look for the checklist");
+}
+
+/** A repository's own checklist templates (`.kivi/checklists/*.md` at `ref`), [] when it has none. */
+async function checklistTemplates(owner, repo, ref, token = null) {
+  let list;
+  try {
+    list = await request(`/repos/${owner}/${repo}/contents/${encPath(TEMPLATE_DIR)}?ref=${encodeURIComponent(ref)}`, { token });
+  } catch (e) {
+    if (e.status === 404) return [];
+    throw e;
+  }
+  const src = new GitHubSource({ owner, repo, ref, token });
+  const files = (Array.isArray(list) ? list : []).filter((f) => f.type === "file" && /\.md$/i.test(f.name)).slice(0, 20);
+  const out = [];
+  for (const f of files) {
+    const t = parseTemplate(f.name.replace(/\.md$/i, ""), await src.readText(f.path).catch(() => ""));
+    if (t) out.push(t);
+  }
+  return out;
+}
+
+/** "7/15" data for a pull request row: {done, total} or null (no checklist). One request unless it has many comments. */
+async function checklistProgress(owner, repo, number, token = null) {
+  const rec = await findChecklist(owner, repo, number, token);
+  const c = rec && decodeChecklist(rec.body);
+  return c ? { done: c.done, total: c.total } : null;
 }
 
 // ---- change requests (issues labelled "kivi") ------------------------------------------
@@ -858,6 +936,8 @@ export const github = {
 
   reviews: (o) => new GitHubReviews(o),
   issues: (o) => new GitHubIssues(o),
+  checklistTemplates,
+  checklistProgress,
 
   user,
   gitAuthor,

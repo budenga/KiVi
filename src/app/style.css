@@ -458,3 +458,19 @@ textarea.input { resize: vertical; font-size: 12px; white-space: pre; overflow-x
 .bom-wrap > .row.between > .row:last-child { flex: 1 1 100%; min-width: 0; }
 .bom-sourcing-note { flex: 1 1 100%; font-size: 12px; }
 .bom-bar { margin-bottom: 10px; align-items: center; }
+/* Review checklist (checklist-ui.js) */
+.cl-progress { color: var(--accent); font-size: 12px; margin-left: 6px; text-transform: none; letter-spacing: 0; }
+.cl-progress:empty { display: none; }
+.cl-slot[hidden] { display: none; }
+.cl { display: flex; flex-direction: column; gap: 6px; }
+.cl-head { display: flex; justify-content: space-between; gap: 8px; background: none; border: 0; color: inherit; font: inherit; font-weight: 600; padding: 0; cursor: pointer; text-align: left; }
+.cl-bar { height: 4px; background: var(--border-soft); border-radius: 2px; overflow: hidden; }
+.cl-bar > span { display: block; height: 100%; background: var(--accent); }
+.cl-items { display: flex; flex-direction: column; gap: 4px; max-height: 40vh; overflow: auto; }
+.cl-item { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; line-height: 1.35; cursor: pointer; }
+.cl-item input { margin-top: 2px; flex: none; }
+.cl-item.done span { color: var(--muted); text-decoration: line-through; }
+.cl-section { font-size: 12px; margin-top: 4px; }
+.cl-note, .cl-link { font-size: 12px; }
+.cl-pick { display: flex; flex-direction: column; gap: 6px; }
+.cl-pick select { background: var(--surface); color: inherit; border: 1px solid var(--border); border-radius: 6px; padding: 4px 6px; }
