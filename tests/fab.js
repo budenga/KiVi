@@ -1,7 +1,7 @@
 // Fab diff and package naming tests (gjs or Node), on kicad-cli 10.0.1 outputs of the pic_programmer demo
 // (tests/fixtures/fab/: the board, and the same board with C1 moved 0.51 mm and rotated, three 1.1 mm pad drills at 1.15 mm).
 //   gjs -m tests/fab.js        node tests/fab.js
-import { readText, finish } from "./compat.js";
+import { readText, finish, testDir } from "./compat.js";
 import { parseDrill, parsePositions, layerName, summariseOutputs, diffFab, outlineSize } from "../src/fab/diff.js";
 import { packageName, collectProjectFiles } from "../src/fab/package.js";
 
@@ -10,7 +10,7 @@ const check = (cond, msg) => {
   print(`${cond ? "  ok  " : "  FAIL"} ${msg}`);
   if (!cond) failures++;
 };
-const dir = new URL("./fixtures/fab/", import.meta.url).pathname;
+const dir = `${testDir()}/fixtures/fab/`;
 const base = JSON.parse(readText(`${dir}pic_programmer-base.json`));
 const head = JSON.parse(readText(`${dir}pic_programmer-head.json`));
 

@@ -50,3 +50,8 @@ export function kicadDemos(sub = "") {
   }
   return sub ? `${dir}/${sub}` : dir;
 }
+
+/** The directory this file (and so the tests) lives in. */
+export function testsDir() {
+  return GLib.path_get_dirname(GLib.filename_from_uri(import.meta.url)[0]);
+}
