@@ -2,7 +2,7 @@
 //! Windows Credential Manager, Linux Secret Service) instead of the WebView's
 //! localStorage, which anything that can read the app's data folder can read.
 //!
-//! One store item PER ACCOUNT: service `app.kivi.desktop` (the bundle
+//! One store item per account: service `app.kivi.desktop` (the bundle
 //! identifier), account name `<forge>` or `<forge>:<login>` (validated), value
 //! the JSON string the page builds ({token, refreshToken, same}). A write only
 //! ever touches its own item, so two KiVi processes (an installed app and a
@@ -11,13 +11,9 @@
 //!
 //! Each item is read from the store at most once per run and cached in the
 //! process (all windows share it); `secret_set` / `secret_delete` update the
-//! cache. The page asks only for the ACTIVE account at start and for a saved
+//! cache. The page asks only for the active account at start and for a saved
 //! account when the user switches to it, so after an update macOS asks once at
 //! start and once per other account on its first switch.
-//!
-//! A combined item named `accounts` (test builds only) is split into
-//! per-account items on the first read of a run and deleted only after every
-//! per-account write succeeded; if one fails it stays and is retried next run.
 //!
 //! This module never parses a value, never logs one and never puts one in an
 //! error, and `secrets-changed` carries only the account name. Everything runs
@@ -26,13 +22,13 @@
 //! reads again while a read is pending (the lock is held).
 
 use serde::Serialize;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::sync::Mutex;
 use tauri::{AppHandle, Emitter};
 
 const SERVICE: &str = "app.kivi.desktop";
-/// The combined item of test builds, migrated away from (see above).
-const COMBINED: &str = "accounts";
+/// An item that is only ever read, to find out whether the store answers at all.
+const PROBE: &str = "__probe";
 /// The forges KiVi signs in to (the same ids as src/forge/*.js).
 const FORGES: &[&str] = &["github", "gitlab"];
 /// Windows Credential Manager keeps 2560 bytes per item and the keyring crate stores UTF-16: 1280 units.
@@ -55,7 +51,7 @@ pub(crate) fn check_account(account: &str) -> Result<(), String> {
         None => (account, None),
     };
     if !FORGES.contains(&forge) {
-        return Err("unknown forge".into()); // also keeps COMBINED ("accounts") out of the account names
+        return Err("unknown forge".into());
     }
     if let Some(l) = login {
         let ok = !l.is_empty()
@@ -126,56 +122,16 @@ pub struct Status {
 pub(crate) struct Vault {
     /// account name → value, or None when the store has no such item. Present = already read (or written) this run.
     cache: HashMap<String, Option<String>>,
-    /// The combined item of test builds has been looked for (and split, if it was there).
-    checked_combined: bool,
     status: Option<Status>,
 }
 
-/// Look for the combined item of test builds once per run and split it into per-account items. It is deleted only after every
-/// per-account write succeeded; otherwise it stays (retried next run) and its accounts are served from memory meanwhile.
-fn split_combined(store: &dyn Store, vault: &mut Vault) -> Result<(), String> {
-    if vault.checked_combined {
-        return Ok(());
-    }
-    let found = store.get(COMBINED)?; // a store that can't answer fails here: nothing is marked as checked
-    vault.checked_combined = true;
-    let Some(text) = found else { return Ok(()) };
-    // An unreadable combined item is left alone (and reported by nothing else): it never takes per-account items with it.
-    let Ok(map) = serde_json::from_str::<BTreeMap<String, String>>(&text) else { return Ok(()) };
-    let mut all_written = true;
-    for (name, value) in &map {
-        if check_account(name).is_err() || !fits(value, cfg!(windows)) {
-            continue; // not a name or size we'd ever write; ignored
-        }
-        // A per-account item that already exists is newer (written by a later run): keep it.
-        match store.get(name) {
-            Ok(Some(existing)) => {
-                vault.cache.insert(name.clone(), Some(existing));
-            }
-            Ok(None) => {
-                if store.set(name, value).is_ok() {
-                    vault.cache.insert(name.clone(), Some(value.clone()));
-                } else {
-                    all_written = false;
-                    vault.cache.insert(name.clone(), Some(value.clone()));
-                }
-            }
-            Err(_) => all_written = false,
-        }
-    }
-    if all_written {
-        let _ = store.delete(COMBINED);
-    }
-    Ok(())
-}
-
-/// Whether the store can be reached at all: looking for the combined item answers "there is one" or "there is none" without error.
+/// Whether the store can be reached at all: reading an item that is never written answers "there is none" without error.
 /// Writing isn't probed (that would add a throwaway item); a refused write is reported by `set` and the page keeps the token in settings.
 pub(crate) fn status_of(store: &dyn Store, vault: &mut Vault, backend: &str) -> Status {
     if let Some(s) = vault.status.as_ref().filter(|s| s.available) {
         return s.clone();
     }
-    let probe = split_combined(store, vault);
+    let probe = store.get(PROBE);
     let s = Status { available: probe.is_ok(), backend: backend.into(), error: probe.err() };
     vault.status = Some(s.clone());
     s
@@ -186,7 +142,6 @@ pub(crate) fn get_many(store: &dyn Store, vault: &mut Vault, accounts: &[String]
     for a in accounts {
         check_account(a)?;
     }
-    split_combined(store, vault)?;
     let mut out = HashMap::new();
     for a in accounts {
         if !vault.cache.contains_key(a) {
@@ -336,16 +291,15 @@ mod tests {
         for _ in 0..20 {
             assert_eq!(get_many(&m, &mut v, &names(&["github"])).unwrap()["github"], "a");
         }
-        // the combined item is looked for once, plus the one account asked for
-        assert_eq!(m.reads.get(), 2);
+        assert_eq!(m.reads.get(), 1);
         assert!(!v.cache.contains_key("github:b"), "a saved account isn't read until it's needed");
         assert_eq!(get_many(&m, &mut v, &names(&["github:b"])).unwrap()["github:b"], "b");
         get_many(&m, &mut v, &names(&["github", "github:b"])).unwrap();
-        assert_eq!(m.reads.get(), 3, "one more read for the account switched to, none after");
+        assert_eq!(m.reads.get(), 2, "one more read for the account switched to, none after");
         set(&m, &mut v, "github", "a2").unwrap();
         delete(&m, &mut v, "github:b").unwrap();
         assert_eq!(get_many(&m, &mut v, &names(&["github", "github:b"])).unwrap().len(), 1);
-        assert_eq!(m.reads.get(), 3, "set and delete update the cache");
+        assert_eq!(m.reads.get(), 2, "set and delete update the cache");
     }
 
     #[test]
@@ -356,54 +310,6 @@ mod tests {
         let before = m.reads.get();
         get_many(&m, &mut v, &names(&["gitlab"])).unwrap();
         assert_eq!(m.reads.get(), before);
-    }
-
-    #[test]
-    fn the_combined_item_of_test_builds_is_split_then_deleted() {
-        let m = Mem::default();
-        m.items.borrow_mut().insert(COMBINED.into(), r#"{"github":"a","github:me":"b"}"#.into());
-        let mut v = Vault::default();
-        let got = get_many(&m, &mut v, &names(&["github"])).unwrap();
-        assert_eq!(got["github"], "a");
-        assert_eq!(keys(&m), vec!["github", "github:me"], "per-account items now, the combined one is gone");
-        assert_eq!(get_many(&m, &mut v, &names(&["github:me"])).unwrap()["github:me"], "b");
-    }
-
-    #[test]
-    fn a_failed_split_keeps_the_combined_item_and_loses_nothing() {
-        let m = Mem::default();
-        m.items.borrow_mut().insert(COMBINED.into(), r#"{"github":"a","github:me":"b"}"#.into());
-        m.fail_set.borrow_mut().push("github:me".into());
-        let mut v = Vault::default();
-        let got = get_many(&m, &mut v, &names(&["github", "github:me"])).unwrap();
-        assert_eq!((got["github"].as_str(), got["github:me"].as_str()), ("a", "b"), "all served from memory");
-        assert!(m.items.borrow().contains_key(COMBINED), "the combined item stays for the next run");
-        assert_eq!(m.items.borrow()["github"], "a", "what could be written was");
-        // next run, with the store working again
-        m.fail_set.borrow_mut().clear();
-        let mut v2 = Vault::default();
-        assert_eq!(get_many(&m, &mut v2, &names(&["github:me"])).unwrap()["github:me"], "b");
-        assert_eq!(keys(&m), vec!["github", "github:me"]);
-    }
-
-    #[test]
-    fn a_per_account_item_newer_than_the_combined_one_wins() {
-        let m = Mem::default();
-        m.items.borrow_mut().insert(COMBINED.into(), r#"{"github":"old"}"#.into());
-        m.items.borrow_mut().insert("github".into(), "new".into());
-        let mut v = Vault::default();
-        assert_eq!(get_many(&m, &mut v, &names(&["github"])).unwrap()["github"], "new");
-        assert!(!m.items.borrow().contains_key(COMBINED));
-    }
-
-    #[test]
-    fn an_unreadable_combined_item_is_left_alone() {
-        let m = Mem::default();
-        m.items.borrow_mut().insert(COMBINED.into(), "not json".into());
-        m.items.borrow_mut().insert("github".into(), "a".into());
-        let mut v = Vault::default();
-        assert_eq!(get_many(&m, &mut v, &names(&["github"])).unwrap()["github"], "a");
-        assert!(m.items.borrow().contains_key(COMBINED));
     }
 
     #[test]
@@ -421,7 +327,7 @@ mod tests {
         for ok in ["github", "gitlab", "github:budenga", "github:a-b-1", "gitlab:first.last_x"] {
             assert!(check_account(ok).is_ok(), "{ok}");
         }
-        for bad in ["", "bitbucket", "github:", "github:-x", "github:a_b", "github:a.b", "github:a b", "github:../x", "github:a:b", "gitlab:a/b", "GitHub", ":x", COMBINED] {
+        for bad in ["", "bitbucket", "github:", "github:-x", "github:a_b", "github:a.b", "github:a b", "github:../x", "github:a:b", "gitlab:a/b", "GitHub", ":x", "accounts"] {
             assert!(check_account(bad).is_err(), "{bad}");
         }
         assert!(check_account(&format!("github:{}", "a".repeat(40))).is_err());
