@@ -324,7 +324,7 @@ mod tests {
 
     #[test]
     fn only_known_forges_and_plausible_logins() {
-        for ok in ["github", "gitlab", "github:budenga", "github:a-b-1", "gitlab:first.last_x"] {
+        for ok in ["github", "gitlab", "github:alice", "github:a-b-1", "gitlab:first.last_x"] {
             assert!(check_account(ok).is_ok(), "{ok}");
         }
         for bad in ["", "bitbucket", "github:", "github:-x", "github:a_b", "github:a.b", "github:a b", "github:../x", "github:a:b", "gitlab:a/b", "GitHub", ":x", "accounts"] {
