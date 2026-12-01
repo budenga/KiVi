@@ -436,3 +436,19 @@ textarea.input { resize: vertical; font-size: 12px; white-space: pre; overflow-x
 /* Issues (hardware change requests): the title above the comments, and its box in the composer. */
 .cm-issue-title { font-weight: 600; font-size: 14px; margin: 2px 0 6px; overflow-wrap: anywhere; }
 .cm-issue-title-input { width: 100%; margin-bottom: 6px; }
+
+/* ERC/DRC checks on the diff page */
+.chk-bar { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+.chk-bar .btn[aria-disabled="true"] { opacity: .5; cursor: not-allowed; }
+.chk-title { font-size: 14px; margin: 18px 0 6px; }
+.chk-sum { margin: 6px 0; }
+.chk-new { color: #db61a2; font-weight: 600; }
+.chk-error { color: #f85149; }
+.chk-sev { font-size: 11px; text-transform: uppercase; letter-spacing: .03em; padding: 1px 6px; border-radius: 8px; background: var(--border-soft); }
+.chk-sev.chk-error { color: #f85149; }
+.chk-sev.chk-warning { color: #d29922; }
+.chk-table tbody { cursor: pointer; }
+.chk-table tr:hover td { background: var(--border-soft); }
+.svgview .chk-pin circle { fill: none; stroke: #db61a2; stroke-width: 2px; vector-effect: non-scaling-stroke; pointer-events: none; }
+.svgview .chk-pin circle.dot { fill: #db61a2; stroke: none; }
+.svgview .chk-pin.sel circle { stroke-width: 4px; }

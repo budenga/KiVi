@@ -1,0 +1,126 @@
+# KiVi checks for a hardware repository: on every pull request, run KiCad's ERC
+# and DRC on the base and on the head, and post (or update) one comment per
+# project: how many violations are new, fixed and unchanged, a table of the new
+# ones, and a <!-- kivi:{…} --> marker KiVi can read (see docs/README.md, "Checks
+# in CI"). Nothing here is run by KiVi's own CI: copy it to
+# .github/workflows/kivi-checks.yml in the repository it is for, with
+# tools/kivi_checks.py (stdlib only) next to it as .github/kivi_checks.py.
+#
+# - The container image (kicad/kicad:<version>): use the official one of the KiCad
+#   version your project is saved with.
+# - Pull requests from forks get a read-only token and can't be commented on:
+#   the comment step is skipped with a notice.
+name: KiVi checks
+
+on:
+  pull_request:
+    paths:
+      - "**.kicad_pro"
+      - "**.kicad_sch"
+      - "**.kicad_pcb"
+      - "**.kicad_dru"
+
+# One run at a time per pull request, so two runs can't each create the comment.
+concurrency:
+  group: kivi-checks-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+# Nothing is written by default; the comment job gets its own permission below.
+permissions: {}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    container:
+      image: kicad/kicad:10.0 # pin a digest (kicad/kicad@sha256:…) for reproducible runs
+      options: --user root
+    steps:
+      # The tokens are not kept in .git/config: the script and the KiCad files of the
+      # pull request run in this job, and they should find no credential.
+      - uses: actions/checkout@v4
+        with:
+          path: head
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+          persist-credentials: false
+      - name: Run ERC and DRC on both sides and write the comments
+        shell: bash
+        run: |
+          set -u
+          mkdir -p out
+          # kicad-cli failing is reported, never skipped: a base that fails must not
+          # make every head violation look new, and a head that fails must not pass.
+          fail() { python3 head/.github/kivi_checks.py failed --project "$2" --message "$3" > "out/$1.comment.md"; }
+          cd head
+          find . -name '*.kicad_pro' -not -path './.git/*' | sort > ../out/projects.txt
+          while read -r pro; do
+            dir=$(dirname "$pro"); name=$(basename "$pro" .kicad_pro)
+            project="${dir#./}/$name"
+            slug=$(echo "$project" | tr '/ ' '__')
+            args=(); broken=""
+            for side in base head; do
+              root=../$side/$dir
+              [ "$side" = head ] && root=$dir
+              if [ -f "$root/$name.kicad_sch" ]; then
+                kicad-cli sch erc --format json --severity-all -o "../out/$slug.erc.$side.json" "$root/$name.kicad_sch" >/dev/null 2>&1 || broken="ERC on the $side"
+                [ -s "../out/$slug.erc.$side.json" ] || broken="ERC on the $side"
+              fi
+              if [ -f "$root/$name.kicad_pcb" ]; then
+                kicad-cli pcb drc --format json --severity-all --schematic-parity -o "../out/$slug.drc.$side.json" "$root/$name.kicad_pcb" >/dev/null 2>&1 || broken="DRC on the $side"
+                [ -s "../out/$slug.drc.$side.json" ] || broken="DRC on the $side"
+              fi
+            done
+            if [ -n "$broken" ]; then
+              (cd ..; fail "$slug" "$project" "kicad-cli failed ($broken); see the workflow run"); continue
+            fi
+            [ -f "../out/$slug.erc.head.json" ] && args+=(--erc "../out/$slug.erc.base.json" "../out/$slug.erc.head.json")
+            [ -f "../out/$slug.drc.head.json" ] && args+=(--drc "../out/$slug.drc.base.json" "../out/$slug.drc.head.json")
+            [ ${#args[@]} -gt 0 ] || continue
+            if ! python3 ../head/.github/kivi_checks.py comment "${args[@]}" --project "$project" \
+              --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" > "../out/$slug.comment.md.tmp"; then
+              (cd ..; fail "$slug" "$project" "the reports could not be read"); rm -f "../out/$slug.comment.md.tmp"; continue
+            fi
+            mv "../out/$slug.comment.md.tmp" "../out/$slug.comment.md"
+          done < ../out/projects.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kivi-checks
+          path: out/*.comment.md
+          if-no-files-found: ignore
+
+  comment:
+    needs: check
+    runs-on: ubuntu-latest
+    # Pull requests from forks get a read-only token and can't be commented on.
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    permissions:
+      pull-requests: write
+    steps:
+      # The artifact doesn't exist when no project had anything to compare: that is fine.
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: kivi-checks
+          path: out
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require("fs");
+            const files = fs.existsSync("out") ? fs.readdirSync("out").filter((f) => f.endsWith(".comment.md")) : [];
+            const { owner, repo } = context.repo;
+            const issue_number = context.payload.pull_request.number;
+            const existing = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number, per_page: 100 });
+            for (const f of files) {
+              const body = fs.readFileSync(`out/${f}`, "utf8");
+              const id = body.split("\n", 1)[0]; // <!-- kivi-checks:<project> -->
+              // Without a real marker line the file isn't one of ours: never match or write an unrelated comment.
+              if (!/^<!-- kivi-checks(:[^>]*)? -->$/.test(id) || body.trim().length < 20) continue;
+              const old = existing.find((c) => c.body?.split("\n", 1)[0] === id);
+              if (old) await github.rest.issues.updateComment({ owner, repo, comment_id: old.id, body });
+              else await github.rest.issues.createComment({ owner, repo, issue_number, body });
+            }

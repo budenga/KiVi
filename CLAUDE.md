@@ -506,6 +506,69 @@ README doesn't: conventions, environment and pitfalls.
   needs a token with *Contents: Read and write* and has only been tested against
   local repositories and mocks. The UI was checked headless with mocked commands.
 
+## ERC/DRC checks
+
+- `kicad.rs` `kicad_check(program, files, kind, target)`: the page hands over the
+  project's design files as text (`{path, text}`, `.kicad_pro/sch/pcb/dru/wks`,
+  `sym-lib-table`, `fp-lib-table` only; `safe_rel` rejects absolute, `..`, `.`,
+  empty, backslash and drive paths), `Scratch` writes them to a fresh temp folder
+  (deleted on drop, also on errors) and `run_cli` runs `kicad-cli sch erc` or
+  `pcb drc --schematic-parity` (`--format json --severity-all`) with
+  `outside_appimage`, a 120 s timeout (killed), output to a log file and
+  token-looking environment variables removed. It returns the report's JSON text.
+  `kicad_export` (fab package) reuses `Scratch`/`run_cli`.
+- `src/checks/model.js` (DOM-free): `parseReport(json, "erc"|"drc")` → violations
+  (`items` with `ref`/`net` read from kicad-cli's item descriptions), `diffChecks`
+  (new / fixed / unchanged: equal type + sheet + item descriptions first, then the
+  same type at the same place within 0.5 mm), `decodeChecksComment` for the CI
+  comment's marker. `tools/kivi_checks.py` repeats the matching; keep both in step
+  (`tests/test_kivi_checks.py` and `tests/checks.js` share `tests/fixtures/checks/`,
+  real kicad-cli 10.0.1 reports of the pic_programmer demo).
+- The diff page (`attachChecks`, `src/desktop/checks.js`; diff.js stays Tauri-free)
+  adds a "<project> — checks" entry per project with changed design files
+  (`fl.checks`, `res.kind === "checks"`, shown in `#rules-view`): Run ERC/DRC reads the
+  project's files on both sides, runs the checks (reports cached in IndexedDB
+  `kivi-checks` by KiCad version, check and a SHA-256 of the files; never
+  failures), lists new/fixed violations and pins the new ones on the After view
+  (`.chk-pin`, magenta, in `toolLayer`). ERC sheets map to files through
+  `loadProject().pages[].sheetPath`; a violation on a file that didn't change
+  can't be shown there. Greyed with the reason when KiCad isn't linked.
+- CI template for hardware repositories: `docs/actions/kivi-checks.yml` (not run by
+  KiVi's CI).
+- Real kicad-cli test: `KIVI_TEST_KICAD=/Applications/KiCad cargo test --lib -- --ignored real_kicad_checks`.
+
+## Fabrication package and fab diff
+
+- `kicad.rs` `kicad_export(program, files, pcb, sch, bom_csv, step, dest)`: same
+  temp-folder rules as `kicad_check` (`Scratch`, `safe_rel`, `run_cli`), runs
+  gerbers (`--board-plot-params`; if that fails or plots nothing, a standard set:
+  F.Cu + the `In*.Cu` the board names + B.Cu, paste, silk, mask, Edge.Cuts), Excellon
+  drill + PDF map, a CSV position file (mm, both sides), the schematic as PDF (a
+  failure is a warning), optionally a STEP model (Shift-click on the button; 600 s),
+  adds the BOM CSV the page made with `src/bom/model.js` (so it equals the BOM tab) and
+  writes one stored zip (`write_zip`, no crate; no zip64). Where it goes is asked from
+  Rust with the system's save dialog inside `kicad_export` (the page passes only a default
+  name, so it can't choose a path; no `dialog:allow-save` capability); the target must be an
+  absolute `.zip` in an existing folder and, if it exists, a regular file; the zip is written
+  to a uniquely named `.part` (created exclusively) and renamed. A project file under `out/`
+  is refused (it would mix into the package). The package layout: `gerbers/`,
+  `drill/`, `assembly/positions.csv` + `bom.csv`, `documentation/schematic.pdf`, `3d/`.
+- `kicad_fab_outputs(program, files, pcb)` gives the diff the same outputs (no map, no
+  PDF): path, size and, for `.drl`/`.csv`, the text.
+- `src/fab/diff.js` (DOM-free): `parseDrill` (hits per size and plating, slots count one),
+  `parsePositions`, `summariseOutputs`, `diffFab` (layers by name without the board's
+  name, drill tools, components moved > 0.01 mm or rotated, side changes, outline size
+  from `boardOutline` of the parsed board; the Gerber `Edge.Cuts` isn't read because a
+  board's stored plot settings may not include it). `src/fab/package.js`: `packageName`
+  (`KiVi_<project>_<ref-or-7-char-sha|working>.zip`), `collectProjectFiles`.
+  Fixtures in `tests/fixtures/fab/` are real kicad-cli 10.0.1 outputs of pic_programmer
+  and a copy with C1 moved/rotated and three drills changed.
+- UI: `#export-fab` in the viewer's project bar (desktop.js, `src/desktop/fab.js`,
+  greyed without KiCad or a board); the diff page's "<project> — fab outputs" entry
+  (`fl.fab`, only when the board changed; `attachChecks`' API gained `fabOutputs`).
+- CI template for hardware repositories: `docs/actions/kivi-release.yml` (not run here).
+- Real kicad-cli test: `KIVI_TEST_KICAD=/Applications/KiCad cargo test --lib -- --ignored real_kicad_export`.
+
 ## Linking KiCad
 
 `src-tauri/src/kicad.rs`: `kicad_inspect` (program or installation folder →
@@ -729,6 +792,9 @@ gjs -m tests/accounts.js                     # saved accounts, one active
 gjs -m tests/generation.js                   # render guard (lists of a previous account never land)
 gjs -m tests/bom.js                          # BOM model on the demos and BOM diff cases (also runs under Node)
 python3 -m unittest tests/test_update_manifest.py   # the updater's latest.json writer
+python3 -m unittest tests/test_kivi_checks.py       # tools/kivi_checks.py (CI comment), same fixtures as tests/checks.js
+gjs -m tests/checks.js                       # ERC/DRC report parsing and diffChecks on kicad-cli fixtures (also runs under Node)
+gjs -m tests/fab.js                          # fab outputs diff on kicad-cli fixtures, package names (also runs under Node)
 cargo test --manifest-path src-tauri/Cargo.toml --lib   # Rust: model folders, git (needs dist/web)
 tests/smoke.sh                               # pages load cleanly, viewer opens pic_programmer (~15 s)
 ```

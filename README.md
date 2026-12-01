@@ -100,8 +100,13 @@ instead.
 ![Branch menu of a local copy: New branch, Commit, Push 1 commit and Pull, above the branch list](docs/screenshots/git-branch-menu.png)
 
 **🔗 Works with your KiCad.** Link your KiCad installation and KiVi loads 3D
-models from your library exactly as KiCad does, and **Open in KiCad** opens the
-project in one click.
+models from your library exactly as KiCad does, **Open in KiCad** opens the
+project in one click, and a pull request's visual diff can **run KiCad's ERC and
+DRC** on both versions and list the violations the change adds or fixes
+(a ready-made GitHub Actions workflow does the same in CI). **Fab package…**
+in the viewer makes one zip with Gerbers, drill, positions, the BOM and the
+schematic PDF from KiCad's own exports, and the diff can compare what the fab
+would receive from the two versions.
 
 ![Settings: KiCad 10.0.6 linked, with its 3D model and add-on folders](docs/screenshots/settings-kicad.png)
 
@@ -314,6 +319,7 @@ src/forge/              code hosts: the forge interface (index.js) and one adapt
                         comparisons, review comments, issues, lists, sign-in
                         details, web links)
 src/sources.js          text before a patch, 3D model path resolution
+src/fab/                fabrication outputs: diff (drill, positions, layers, outline), package names
 src/diff/               semantic schematic, net, board, design rule and BOM diffs, comment anchors
 src/bom/model.js        the parts of a project and BOM lines (BOM tab, BOM diff; no DOM)
 src/review.js           comment markers and the thread shape (review comments and
@@ -346,7 +352,8 @@ src-tauri/              Rust app
   src/git.rs            git commands (clone, branch, local changes, commit, push, pull, fetch with prune),
                         GitHub and GitLab remotes (tokens only to their hosts)
   src/git_http.rs       git over HTTPS through reqwest (no OpenSSL)
-  src/kicad.rs          linking KiCad (program, version, path variables), Open in KiCad
+  src/kicad.rs          linking KiCad (program, version, path variables), Open in KiCad,
+                        ERC/DRC through kicad-cli (kicad_check)
   src/update.rs         in-app updates: check the release feed, download, verify, replace, restart
   tauri.conf.json       window, CSP, bundle targets
   capabilities/         which plugin APIs the page may call
@@ -402,6 +409,9 @@ gjs -m tests/accounts.js         # saved accounts: add, switch, remove, one acti
 gjs -m tests/generation.js       # a list render never writes after a newer one started
 gjs -m tests/bom.js              # BOM model on the demos, BOM diff cases (also: node tests/bom.js)
 python3 -m unittest tests/test_update_manifest.py   # the updater's latest.json
+python3 -m unittest tests/test_kivi_checks.py       # the CI checks comment script
+gjs -m tests/checks.js            # ERC/DRC reports and their comparison (also: node tests/checks.js)
+gjs -m tests/fab.js               # fab outputs diff (drill, positions, layers, outline) and package naming
 cargo test --manifest-path src-tauri/Cargo.toml --lib   # Rust side: model folders, git (needs dist/web: run tools/build_web.py once)
 
 # Render a file to SVG

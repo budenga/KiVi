@@ -5,6 +5,8 @@ import { ensureFreshTokens, GitRevSource, isDesktop, invoke, kicadAction, listen
 import { $, toast } from "../app/ui.js";
 import { initHeader } from "./account.js";
 import { localGitApi, mountGitMenu } from "./git.js";
+import { checksApi } from "./checks.js";
+import { exportFabPackage, fabAction } from "./fab.js";
 
 // ui.js waits for the credential store before the page modules run, so this module can run before main.js / diff.js
 // have created their page object: wait for it (they announce it with "kivi:page").
@@ -28,6 +30,7 @@ if (isDesktop) {
   if (window.kivi) setUpViewer(); // the viewer (index.html)
   // The diff page compares a local git copy with main (diff.html#local=…) through these.
   window.kiviDiff?.attachLocalGit(localGitApi());
+  window.kiviDiff?.attachChecks(checksApi());
 }
 
 function setUpViewer() {
@@ -76,6 +79,34 @@ function setUpViewer() {
   });
   window.addEventListener("kivi:settings", updateKicadButton);
   updateKicadButton();
+
+  // Fabrication package (Gerbers, drill, positions, BOM, schematic PDF): greyed out until KiCad is linked.
+  const fabButton = $("#export-fab");
+  fabButton.hidden = false;
+  function updateFabButton() {
+    const { ok, title } = fabAction(app.entry);
+    fabButton.setAttribute("aria-disabled", String(!ok));
+    fabButton.title = title;
+  }
+  const openSourceForFab = app.openSource.bind(app);
+  app.openSource = async (src, state) => {
+    const r = await openSourceForFab(src, state);
+    updateFabButton();
+    return r;
+  };
+  fabButton.addEventListener("click", async (e) => {
+    if (fabButton.getAttribute("aria-disabled") === "true") return toast(fabButton.title, true);
+    fabButton.setAttribute("aria-busy", "true");
+    try {
+      await exportFabPackage(app, { step: e.shiftKey });
+    } catch (e) {
+      toast(e.message ?? String(e), true);
+    } finally {
+      fabButton.removeAttribute("aria-busy");
+    }
+  });
+  window.addEventListener("kivi:settings", updateFabButton);
+  updateFabButton();
 
   /** Open a folder (watched for live reload), at its working files or at `commit`. */
   async function show(path, state = null, commit = null) {

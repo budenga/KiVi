@@ -150,6 +150,11 @@ export async function pickFolder(title = "Open KiCad project folder", defaultPat
   }
 }
 
+/** Ask where to save a file (the dialog plugin's save dialog). @returns {Promise<string|null>} the path, or null when cancelled */
+export function saveFile(title, defaultPath, extension = "zip") {
+  return T.dialog.save({ title, defaultPath, filters: [{ name: extension.toUpperCase(), extensions: [extension] }] });
+}
+
 // ---- KiCad -----------------------------------------------------------------------
 
 /** The KiCad linked in Settings: {program, version, vars} (lib.rs/kicad.rs), or null. */

@@ -113,10 +113,21 @@ export function groupParts(parts, extra) {
   return [...groups.values()].map((g) => ({ ...g, refs: g.refs.sort(refCompare) }));
 }
 
+/**
+ * A CSV cell that a spreadsheet won't run: text that starts with `=`, `+`, `-`, `@`, a tab or a
+ * carriage return gets a `'` in front (a hostile schematic field such as `=HYPERLINK(…)`
+ * would otherwise become a formula when the BOM is opened in Excel). Numbers are left as they are.
+ */
+export function csvCell(v) {
+  let t = String(v);
+  if (typeof v !== "number" && /^[=+\-@\t\r]/.test(t)) t = `'${t}`;
+  return `"${t.replace(/"/g, '""')}"`;
+}
+
 /** The BOM as CSV text (what the BOM tab downloads). */
 export function bomCsv(rows, extra) {
   const head = ["References", "Qty", "Value", "Footprint", ...extra, "DNP"];
   return [head, ...rows.map((r) => [r.refs.join(" "), r.refs.length, r.value, r.footprint, ...extra.map((f) => r.fields[f] ?? ""), r.dnp ? "DNP" : ""])]
-    .map((line) => line.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(","))
+    .map((line) => line.map(csvCell).join(","))
     .join("\r\n");
 }

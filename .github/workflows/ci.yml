@@ -77,7 +77,9 @@ jobs:
           gjs -m tests/accounts.js
           gjs -m tests/generation.js
           gjs -m tests/bom.js
-          python3 -m unittest tests/test_update_manifest.py
+          python3 -m unittest tests/test_update_manifest.py tests/test_kivi_checks.py
+          gjs -m tests/checks.js
+          gjs -m tests/fab.js
 
       - name: Parse and render all KiCad demos
         run: gjs -m tests/run.js

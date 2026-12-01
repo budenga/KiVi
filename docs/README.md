@@ -132,6 +132,65 @@ a branch (local and the forge's ones for a local copy), its latest commit or an 
 or a local copy's working files. A branch on the before side counts from where
 the after side left it, like a pull request; a commit is compared as it is.
 
+## ERC and DRC checks
+
+In the desktop app with KiCad linked (Settings → KiCad), the visual diff lists a
+**<project> — checks** entry for every project whose schematic or board changed.
+**Run ERC/DRC** runs KiCad's own electrical and design rules checks (through its
+`kicad-cli`, KiCad 8 or later) on both versions, and lists the violations the new
+version **adds**, those it **fixes** and how many stay. A violation is the same one
+when it has the same type, place in the hierarchy and parts, or the same spot
+within half a millimetre. New violations are pinned on the After side (magenta
+rings); click one in the list to go there (the sheet or board must be among the
+changed files). Reports are kept per version of KiCad and files, so running again
+on the same commits is instant. The project's design files are written to a
+temporary folder for the run and deleted afterwards; nothing is sent anywhere.
+Without KiCad linked the button is greyed out and says why.
+
+### Checks in CI
+
+`docs/actions/kivi-checks.yml` is a GitHub Actions workflow for a hardware
+repository (not for KiVi itself): on every pull request it runs ERC and DRC on the
+base and the head in KiCad's official container, compares them with
+`tools/kivi_checks.py` (standard library only; copy it to `.github/kivi_checks.py`)
+and posts, or updates, one comment per project: counts, a table of the new
+violations and a marker KiVi can read. A violation whose exclusion was removed (or
+whose rule went from ignore to error) counts as new; one that was only excluded counts
+as fixed. If `kicad-cli` fails on either side the comment says the checks could not be
+compared, instead of listing everything as new. Text from the design (`@name`, `#12`,
+links) is neutralised so the comment pings nobody:
+
+```
+<!-- kivi:{"v":1,"type":"checks","drc":{"new":1,"fixed":0,"unchanged":14},
+       "pins":[{"kind":"drc","severity":"error","type":"clearance","description":"…",
+                "x":90,"y":50,"ref":"U405","net":"GND"}]} -->
+```
+
+Pull requests from forks can't be commented on with the default token; the comment
+job is skipped for them. Try it on a branch of one of your own repositories first.
+
+## Fabrication package
+
+**Fab package…** in the viewer's project bar (desktop app, KiCad linked, project
+with a board) asks where to save and makes one zip with KiCad's own exports:
+`gerbers/` (the board's stored plot settings, or outer and inner copper, paste,
+silkscreen, mask and the outline if it has none), `drill/` (Excellon and a PDF map),
+`assembly/positions.csv` (both sides, mm) and `assembly/bom.csv` (the same BOM the
+BOM tab shows), and `documentation/schematic.pdf`. Shift-click adds a STEP model
+of the board (`3d/`; slower). The name is `KiVi_<project>_<branch, tag or short
+commit>.zip` (`working` for a local copy's working files). Works on a project
+read from GitHub or GitLab too; its files go to a temporary folder that is deleted.
+
+In the visual diff, a **<project> — fab outputs** entry (when the board changed) runs
+the same exports on both versions and lists what the fab sees: Gerber layers added or
+removed, drill hits per tool (a new tool, a tool no longer used, other hit counts),
+components added, removed or moved (more than 0.01 mm, or rotated or flipped), and a
+changed board size.
+
+`docs/actions/kivi-release.yml` is a workflow for a hardware repository that attaches
+the same packages (without the BOM) to the GitHub release when a `v*` tag is pushed.
+Try it on a test tag of one of your own repositories first.
+
 ## Pull requests
 
 The second icon in the header lists open pull requests (and GitLab merge

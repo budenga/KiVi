@@ -2,7 +2,7 @@
 //   gjs -m tests/bom.js        node tests/bom.js
 import { readText, listDir, kicadDemos, finish } from "./compat.js";
 import { findProjects, loadProject } from "../src/project.js";
-import { projectParts, allParts, extraColumns, groupParts, bomCsv, mpnOf } from "../src/bom/model.js";
+import { projectParts, allParts, extraColumns, groupParts, bomCsv, csvCell, mpnOf } from "../src/bom/model.js";
 import { diffBom } from "../src/diff/bom-diff.js";
 
 let failures = 0;
@@ -120,6 +120,11 @@ const kinds = (d) => d.changes.map((c) => `${c.kind}:${c.label}`).sort();
   const d = diffBom(before, after);
   check(d.summary.added >= 1 && d.summary.removed + d.summary.modified >= 1, `real project, one part dropped, one added: ${JSON.stringify(d.summary)}`);
 }
+
+// CSV cells a spreadsheet would run as formulas
+check(csvCell("=HYPERLINK(\"http://x\")") === '"\'=HYPERLINK(""http://x"")"', "formula cell gets a quote in front");
+check(csvCell("+1") === '"\'+1"' && csvCell("@SUM") === '"\'@SUM"' && csvCell("-5V") === '"\'-5V"' && csvCell("\tx") === '"\'\tx"', "+ @ - and tab too");
+check(csvCell(3) === '"3"' && csvCell("10k") === '"10k"' && csvCell(-2) === '"-2"', "numbers and plain text unchanged");
 
 // QA findings
 {
