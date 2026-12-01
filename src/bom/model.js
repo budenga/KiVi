@@ -9,6 +9,7 @@ import { libSymbolFor } from "../sch/model.js";
 export const EXTRA_FIELDS = ["MPN", "Manufacturer", "Manufacturer_Part_Number", "MFR", "LCSC", "Digikey", "Mouser", "Description"];
 
 const MPN_FIELDS = ["MPN", "Manufacturer_Part_Number", "Manufacturer Part Number"];
+const PLACEHOLDER_MPN = /^(n\/?a|na|none|null|tbd|tbc|dnp|dnf|-+|~|\?+|x+)$/i;
 const MFR_FIELDS = ["Manufacturer", "MFR"];
 
 /** Natural order of reference designators: C2 before C10. */
@@ -18,7 +19,11 @@ export function refCompare(a, b) {
 
 /** The manufacturer part number of a part ("" if it has none). */
 export function mpnOf(part) {
-  for (const k of MPN_FIELDS) if (part.fields?.[k]) return String(part.fields[k]).trim();
+  for (const k of MPN_FIELDS) {
+    const v = part.fields?.[k] ? String(part.fields[k]).trim() : "";
+    // "N/A", "TBD"… are placeholders: unrelated parts would share one identity.
+    if (v && !PLACEHOLDER_MPN.test(v)) return v;
+  }
   return "";
 }
 
@@ -55,7 +60,8 @@ export function fromSchematic(project) {
       let ref = inst?.reference || s.properties.find((p) => p.name === "Reference")?.value || "?";
       if (project.legacyInstances) ref = project.legacyInstances.get(`${page.legacyPath}/${s.uuid}`)?.reference ?? ref;
       if (!ref || ref.startsWith("#")) continue;
-      if (parts.has(ref)) continue;
+      // An unannotated or reused reference: the part that is in the BOM wins over an excluded one.
+      if (parts.has(ref) && (parts.get(ref).inBom || !s.inBom)) continue;
       const fields = {};
       for (const p of s.properties) if (!["Reference", "Value", "Footprint", "Datasheet"].includes(p.name) && p.value && p.value !== "~") fields[p.name] = p.value;
       parts.set(ref, {

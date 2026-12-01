@@ -200,6 +200,7 @@ class DiffApp {
         this.store.open({ forge: spec.forge, owner: spec.owner, repo: spec.repo, number: spec.pr, headSha: cmp.head.sha });
         if (focus) this.review.setFocus(focus);
       } else this.store.close();
+      this.wantBom = / — BOM$/.test(initialFile ?? "") ? initialFile : null;
       const first = cmp.files.find((f) => f.path === initialFile) ?? cmp.files[0];
       await this.showFile(first);
       // After the first view is up: the BOM changes of each project need all its sheets, so they join the list when ready.
@@ -238,6 +239,10 @@ class DiffApp {
     const current = this.file;
     this.renderFileList();
     for (const b of document.querySelectorAll("#file-list button")) b.toggleAttribute("aria-current", cmp.files[Number(b.dataset.file)] === current);
+    this.renderFileBadges();
+    // A link or a re-picked side that was on the BOM entry opens it now that it exists.
+    const want = added.find((fl) => fl.path === this.wantBom);
+    if (want) this.showFile(want);
     for (const fl of cmp.files) {
       const res = this.cache.get(fl.path);
       const cnt = $(`#cnt-${cmp.files.indexOf(fl)}`);
@@ -246,8 +251,8 @@ class DiffApp {
   }
 
   /** A project's parts on one side: {parts (in the BOM), excluded (references left out)}. */
-  async bomSide(side, pro) {
-    const ref = this.cmp[side];
+  async bomSide(side, pro, cmp = this.cmp) {
+    const ref = cmp[side];
     if (!ref.sha && !ref.src) return { parts: [], excluded: new Set() };
     const dir = dirname(pro);
     const src = ref.src ?? forge(this.spec.forge).source({ owner: ref.owner, repo: ref.repo, ref: ref.sha, sha: ref.sha, path: dir, token: tokenFor(forge(this.spec.forge)) });
@@ -396,8 +401,10 @@ class DiffApp {
   async computeFile(fl) {
     if (this.cache.has(fl.path)) return this.cache.get(fl.path);
     if (fl.bom) {
-      this.busy("Reading the bill of materials…");
-      const [a, b] = await Promise.all([this.bomSide("base", fl.bom.pro).catch(() => ({ parts: [], excluded: new Set() })), this.bomSide("head", fl.bom.pro)]);
+      const cmp = this.cmp;
+      // No catch on the base: a base that can't be read must not read as "every part added".
+      const [a, b] = await Promise.all([this.bomSide("base", fl.bom.pro, cmp), this.bomSide("head", fl.bom.pro, cmp)]);
+      if (this.cmp !== cmp) throw new Error("comparison changed");
       const res = { kind: "bom", diff: diffBom(a.parts, b.parts, { excludedA: a.excluded, excludedB: b.excluded }), home: new BBox().add(0, 0).add(100, 100), pro: fl.bom.pro };
       res.diff.changes.sort((x, y) => refCompare(x.refs[0] ?? "", y.refs[0] ?? ""));
       this.cache.set(fl.path, res);
@@ -513,7 +520,8 @@ class DiffApp {
           .map((c, i) => {
             const line = c.after ?? c.before;
             const part = [line.value, line.mpn, line.footprint].filter(Boolean).map(escapeHtml).join(" · ");
-            const qty = c.qtyBefore === c.qtyAfter ? String(c.qtyAfter) : `${c.qtyBefore} → ${c.qtyAfter}`;
+            const dnp = line.dnpRefs?.length ? ` <span class="tag warn">${line.dnpRefs.length} DNP</span>` : "";
+            const qty = (c.qtyBefore === c.qtyAfter ? String(c.qtyAfter) : `${c.qtyBefore} → ${c.qtyAfter}`) + dnp;
             const what = c.rows ? c.rows.map(([k, x, y]) => `<div><span class="muted">${escapeHtml(k)}</span> ${x ? `<span class="mono">${escapeHtml(x)}</span>` : ""}${x && y ? " → " : ""}${y ? `<span class="mono">${escapeHtml(y)}</span>` : ""}</div>`).join("") : escapeHtml(c.detail);
             return `<tbody data-i="${i}"><tr><td><span class="st st-${c.kind}">${sign[c.kind]}</span> ${refs(c)}</td><td>${part}</td><td>${qty}</td><td>${what}</td></tr></tbody>`;
           })
@@ -532,11 +540,14 @@ class DiffApp {
   /** Show a reference in the schematic or board changes of the same project (computing those files when needed). */
   async revealRef(ref) {
     const dir = dirname(this.res.pro);
+    try {
     for (const fl of this.cmp.files) {
       const inProject = !dir || fl.path.startsWith(`${dir}/`);
       if (fl.bom || !DIFFABLE.test(fl.path) || !inProject) continue;
       const res = await this.computeFile(fl);
-      const i = res.diff.changes.findIndex((x) => (x.type === "symbol" || x.type === "footprint") && x.label === ref);
+      // A multi-unit symbol is labelled U1A, U1B: the reference plus unit letters.
+      const same = (l) => l === ref || (l.startsWith(ref) && /^[A-Z]{1,2}$/.test(l.slice(ref.length)));
+      const i = res.diff.changes.findIndex((x) => (x.type === "symbol" || x.type === "footprint") && same(x.label));
       if (i >= 0) {
         await this.showFile(fl);
         this.select(i, true);
@@ -544,6 +555,9 @@ class DiffApp {
       }
     }
     toast(`${ref} isn't among the changes in the schematic or board`, false);
+    } finally {
+      this.busy(null);
+    }
   }
 
   /** Both versions stacked in one SVG (nested viewports keep coordinates aligned). */

@@ -58,7 +58,7 @@ const kinds = (d) => d.changes.map((c) => `${c.kind}:${c.label}`).sort();
   d = diffBom(a, [...a, part("R3", "10k", "R_0603"), part("R4", "10k", "R_0603")]);
   const q = d.changes[0];
   check(d.changes.length === 1 && q.qtyBefore === 2 && q.qtyAfter === 4 && q.refsAdded.join() === "R3,R4", "quantity 2 → 4 with R3, R4 added");
-  check(q.refs.join() === "R1,R2,R3,R4".split(",").join() || q.refs.includes("R3"), "refs include the new ones");
+  check(q.refs.join() === "R1,R2,R3,R4", "refs include the new ones");
 
   // refs removed
   d = diffBom(a, [a[0], a[2]]);
@@ -70,10 +70,10 @@ const kinds = (d) => d.changes.map((c) => `${c.kind}:${c.label}`).sort();
 
   // value change keeps identity only through MPN; without one it is remove + add
   d = diffBom([part("R1", "10k", "R_0603")], [part("R1", "22k", "R_0603")]);
-  check(kinds(d).join() === "added:R1,removed:R1", `value change without MPN = removed + added (${kinds(d)})`);
+  check(kinds(d).join() === "modified:R1" && d.changes[0].rows[0][0] === "R1 value", `value change of the same reference = one modified part (${kinds(d)})`);
   const withMpn = (v) => part("R1", v, "R_0603", { fields: { MPN: "RC0603FR-0710KL" } });
   d = diffBom([withMpn("10k")], [withMpn("10K 1%")]);
-  check(d.changes.length === 1 && d.changes[0].kind === "modified" && d.changes[0].rows[0][0] === "value", "value change with the same MPN = field changed");
+  check(d.changes.length === 1 && d.changes[0].kind === "modified" && d.changes[0].rows[0][0] === "R1 value", "value change with the same MPN = field changed");
 
   // MPN appears on one side only: same value + footprint → field change, not remove+add
   d = diffBom([part("R1", "10k", "R_0603")], [withMpn("10k")]);
@@ -81,11 +81,11 @@ const kinds = (d) => d.changes.map((c) => `${c.kind}:${c.label}`).sort();
 
   // MPN changes (value/footprint equal on both sides): treated as one part, MPN field changed
   d = diffBom([part("R1", "10k", "R_0603", { fields: { MPN: "AAA" } })], [part("R1", "10k", "R_0603", { fields: { MPN: "BBB" } })]);
-  check(kinds(d).join() === "added:R1,removed:R1", "two different MPNs are two different parts");
+  check(d.changes.length === 1 && d.changes[0].kind === "modified" && d.changes[0].rows[0][0] === "MPN", "same references, other MPN: MPN changed (alternate source)");
 
   // same MPN, other footprint, manufacturer
   d = diffBom([part("U1", "X", "FP_A", { fields: { MPN: "M1", Manufacturer: "Acme" } })], [part("U1", "X", "FP_B", { fields: { MPN: "m1", Manufacturer: "Beta" } })]);
-  check(d.changes.length === 1 && d.changes[0].rows.map((r) => r[0]).join() === "footprint,manufacturer", `footprint + manufacturer changed (${d.changes[0]?.rows.map((r) => r[0])})`);
+  check(d.changes.length === 1 && d.changes[0].rows.map((r) => r[0]).join() === "U1 footprint,manufacturer", `footprint + manufacturer changed (${d.changes[0]?.rows.map((r) => r[0])})`);
 
   // DNP
   d = diffBom(a, [part("R1", "10k", "R_0603", { dnp: true }), a[1], a[2]]);
@@ -95,7 +95,7 @@ const kinds = (d) => d.changes.map((c) => `${c.kind}:${c.label}`).sort();
 
   // refs moved between groups: R2 changes value, so it leaves one line and joins/creates another
   d = diffBom(a, [a[0], part("R2", "4k7", "R_0603"), a[2]]);
-  check(kinds(d).join() === "added:R2,modified:R1".split(",").sort().join() || d.changes.length === 2, `ref moved to another line (${kinds(d)})`);
+  check(kinds(d).join() === "added:R2,modified:R1", `ref moved to another line (${kinds(d)})`);
   const mod = d.changes.find((c) => c.kind === "modified");
   check(mod && mod.qtyBefore === 2 && mod.qtyAfter === 1 && mod.refsRemoved.join() === "R2", "the old line lost R2");
 
@@ -119,6 +119,23 @@ const kinds = (d) => d.changes.map((c) => `${c.kind}:${c.label}`).sort();
   const after = before.filter((p) => p.ref !== before[0].ref).concat([part("ZZ1", "NEW", "FP")]);
   const d = diffBom(before, after);
   check(d.summary.added >= 1 && d.summary.removed + d.summary.modified >= 1, `real project, one part dropped, one added: ${JSON.stringify(d.summary)}`);
+}
+
+// QA findings
+{
+  const m = (ref, value, mpn, extra = {}) => part(ref, value, "R_0603", { fields: { MPN: mpn }, ...extra });
+  let d = diffBom([m("R1", "10k", "N/A"), m("R2", "22k", "N/A"), m("R3", "10k", "N/A")], [m("R1", "22k", "N/A"), m("R2", "22k", "N/A"), m("R3", "10k", "N/A")]);
+  check(d.changes.length > 0, "placeholder MPN doesn't hide a value change");
+  d = diffBom([part("R1", "1M", "R"), part("R2", "1m", "R")], [part("R1", "1M", "R"), part("R2", "1M", "R")]);
+  check(d.changes.length > 0, "1M and 1m are different values");
+  d = diffBom([part("R1", "10k", "R_0603"), part("R2", "22k", "R_0603")], [part("R1", "22k", "R_0603"), part("R2", "10k", "R_0603")]);
+  check(d.changes.length === 2 && d.changes.every((c) => /moved between lines/.test(c.detail)), `swapped values are moves, not renumbering (${d.changes.map((c) => c.detail)})`);
+  d = diffBom([part("R1", "10k", "R_0603"), part("R2", "10k", "R_0603")], [part("R1", "10k", "R_0603")], { excludedB: new Set(["R2"]) });
+  check(d.changes[0].fields.includes("R2 left out of the BOM"), "partial exclusion is named");
+  d = diffBom([], [part("R9", "10k", "R_0603", { dnp: true })]);
+  check(/1 × 10k.*\(all DNP\)/.test(d.changes[0].detail), `DNP shown on added lines (${d.changes[0].detail})`);
+  d = diffBom([part("R1", "10k", "F", { fields: { MPN: "AAA" } }), part("R2", "22k", "F", { fields: { MPN: "AAA" } })], [part("R1", "10k", "F", { fields: { MPN: "AAA" } }), part("R2", "47k", "F", { fields: { MPN: "AAA" } })]);
+  check(d.changes.length === 1 && d.changes[0].rows.some((r) => r[0] === "R2 value"), "value change per reference inside one MPN line");
 }
 
 print(failures ? `${failures} failed` : "all passed");
