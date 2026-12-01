@@ -18,8 +18,10 @@ change as easy to review as a code change.
 - **Nothing to install.** One `.AppImage` on Linux, one `.exe` on Windows,
   one `.dmg` on macOS.
 - **No account needed to play around.** Public repositories work signed out;
-  sign in to GitHub or GitLab (several accounts can be saved, one active at a time) for private repositories (tokens stay in your system's credential store) and the
-  full review features.
+  sign in to GitHub or GitLab (several accounts can be saved, one active at a time)
+  for private repositories and the full review features. Your sign-in tokens
+  stay in your system's credential store (Keychain, Credential Manager or
+  Secret Service), not in a file KiVi writes.
 - **You are in control of access.** GitHub sign-in uses a GitHub App with
   fine-grained permissions, and you choose which repositories it can read;
   GitLab sign-in uses an OAuth application. KiVi's built-in GitHub App is
@@ -280,7 +282,9 @@ copies them to `dist/web`.
 
 Settings are kept per user (`%LOCALAPPDATA%\app.kivi.desktop` on
 Windows, `~/.local/share/app.kivi.desktop` on Linux,
-`~/Library/WebKit/app.kivi.desktop` on macOS), not next to the program; the sign-in tokens are in the system credential store (docs/README.md, *Where KiVi keeps your sign-in*).
+`~/Library/WebKit/app.kivi.desktop` on macOS), not next to the program; the
+sign-in tokens are in the system credential store (see *Where KiVi keeps your
+sign-in* in docs/README.md).
 The Windows `.exe` needs the WebView2 runtime, which is part of Windows 11 and
 comes with Edge updates on Windows 10 (otherwise get the *Evergreen* runtime
 from Microsoft).
