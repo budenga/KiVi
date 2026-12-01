@@ -166,9 +166,15 @@ Set it up in **Settings → Sourcing**:
   LCSC's, and the lifecycle shown is the worst any of them reports.
 - Answers are kept for 24 hours (IndexedDB `kivi-sourcing`; failures and unknown
   parts are not kept). KiVi spaces its requests out (Mouser: ten numbers per call,
-  2 s apart; DigiKey: one number per call, 0.3 s apart; jlcsearch 0.5 s). Providers
+  2.2 s apart; DigiKey: one number per call, 0.6 s apart; jlcsearch 0.5 s). Providers
   have their own quotas (DigiKey and Mouser answer "too many requests" when one is
-  used up: wait and try again).
+  used up: wait and try again). When a provider stops part-way, what it had already
+  answered is shown with a note ("partial: …") and only that is kept.
+- Limits of the data: **LCSC (jlcsearch) matches ordinary passives' part numbers
+  poorly** (a resistor's or capacitor's manufacturer number often comes back
+  "not found"), and a part it hasn't checked has no stock figure (shown as "—",
+  never as out of stock). **DigiKey's keyword search data can be up to 24 hours
+  old**, so stock and prices are not live; check the distributor before ordering.
 - Lifecycle: *Active*, *Not for new designs*, *End of life* (last-time-buy,
   discontinued), *Obsolete*, *Unknown* (jlcsearch, or a status KiVi doesn't
   recognise). Mouser lists what it sells: a part without a status counts as active.

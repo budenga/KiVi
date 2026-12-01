@@ -11,8 +11,8 @@
 //!
 //! Limits (from the providers' documentation as read when this was written, see
 //! docs/README.md): Mouser's Search API takes up to 10 part numbers per call;
-//! KiVi waits 2 s between its calls. DigiKey takes one keyword per call and
-//! answers 429 with Retry-After when a quota is used up; KiVi waits 0.3 s between
+//! KiVi waits 2.2 s between its calls (the documented limit is 30 a minute). DigiKey takes one keyword per call and
+//! answers 429 with Retry-After when a quota is used up; KiVi waits 0.6 s between
 //! calls. jlcsearch documents no limit; KiVi waits 0.5 s.
 
 use reqwest::Url;
@@ -26,6 +26,9 @@ use std::time::{Duration, Instant};
 const HOSTS: &[(&str, &str)] = &[("lcsc", "jlcsearch.tscircuit.com"), ("mouser", "api.mouser.com"), ("digikey", "api.digikey.com")];
 const MAX_MPNS: usize = 200;
 const MOUSER_BATCH: usize = 10;
+const MOUSER_PAUSE: Duration = Duration::from_millis(2200);
+const DIGIKEY_PAUSE: Duration = Duration::from_millis(600);
+const LCSC_PAUSE: Duration = Duration::from_millis(500);
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -46,7 +49,8 @@ pub struct Part {
     pub description: String,
     /// "active" | "nrnd" | "eol" | "obsolete" | "unknown"
     pub lifecycle: String,
-    pub stock: u64,
+    /// `None` when the provider doesn't say (jlcsearch answers `null` for parts it hasn't checked): unknown, not zero.
+    pub stock: Option<u64>,
     pub moq: u64,
     pub price_breaks: Vec<PriceBreak>,
     pub url: Option<String>,
@@ -59,6 +63,10 @@ pub struct Lookup {
     pub parts: Vec<Part>,
     /// Asked for, and the provider has no part with exactly that number.
     pub not_found: Vec<String>,
+    /// Set when the provider stopped answering part-way (rate limit, transient failure): `parts` and `not_found`
+    /// hold what was fetched before, and the rest was not asked or not answered.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
 }
 
 // ---- HTTP, behind a trait so the tests run without a network ----
@@ -160,6 +168,11 @@ fn whole(v: &Value) -> u64 {
     num(v).filter(|n| *n >= 0.0).map_or(0, |n| n as u64)
 }
 
+/// A stock figure, or None when the provider sent none (null, absent, not a number).
+fn stock_of(v: &Value) -> Option<u64> {
+    num(v).filter(|n| *n >= 0.0).map(|n| n as u64)
+}
+
 fn text(v: &Value) -> String {
     v.as_str().unwrap_or("").trim().to_string()
 }
@@ -239,7 +252,8 @@ pub(crate) fn parse_mouser(json: &Value, wanted: &[String]) -> Result<Lookup, St
                     s => lifecycle_from(s, false, false).into(),
                 }
             },
-            stock: whole(&p["AvailabilityInStock"]),
+            // Mouser sends "" for a part it doesn't stock: that is zero.
+            stock: Some(whole(&p["AvailabilityInStock"])),
             moq: whole(&p["Min"]).max(1),
             price_breaks: breaks,
             url: url("ProductDetailUrl"),
@@ -251,8 +265,10 @@ pub(crate) fn parse_mouser(json: &Value, wanted: &[String]) -> Result<Lookup, St
 
 /// DigiKey's keyword search for one number.
 pub(crate) fn parse_digikey(json: &Value, wanted: &str, currency: &str) -> Option<Part> {
-    let products = json["Products"].as_array()?;
-    let p = products.iter().find(|p| eq(&text(&p["ManufacturerProductNumber"]), wanted))?;
+    // `ExactMatches` (when the answer has it) are the ones DigiKey itself matched; `Products` is the ranked list.
+    let exact = json["ExactMatches"].as_array().into_iter().flatten();
+    let ranked = json["Products"].as_array().into_iter().flatten();
+    let p = exact.chain(ranked).find(|p| eq(&text(&p["ManufacturerProductNumber"]), wanted))?;
     // The cut-tape variation if there is one, else the first with prices.
     let vars = p["ProductVariations"].as_array().cloned().unwrap_or_default();
     let v = vars
@@ -275,7 +291,7 @@ pub(crate) fn parse_digikey(json: &Value, wanted: &str, currency: &str) -> Optio
         manufacturer: text(&p["Manufacturer"]["Name"]),
         description: text(&p["Description"]["ProductDescription"]),
         lifecycle: lifecycle_from(&text(&p["ProductStatus"]["Status"]), p["Discontinued"].as_bool().unwrap_or(false), p["EndOfLife"].as_bool().unwrap_or(false)).into(),
-        stock: whole(&p["QuantityAvailable"]),
+        stock: Some(whole(&p["QuantityAvailable"])),
         moq: v.map_or(1, |v| whole(&v["MinimumOrderQuantity"])).max(1),
         price_breaks: breaks,
         url: link("ProductUrl"),
@@ -295,7 +311,7 @@ pub(crate) fn parse_lcsc(json: &Value, wanted: &str) -> Option<Part> {
         description: text(&r["description"]),
         // The free API has no lifecycle; stock is JLCPCB's assembly stock.
         lifecycle: "unknown".into(),
-        stock: whole(&r["stock"]),
+        stock: stock_of(&r["stock"]),
         moq: 1,
         price_breaks: num(&r["price"]).map(|price| vec![PriceBreak { qty: 1, price, currency: "USD".into() }]).unwrap_or_default(),
         url: (code > 0).then(|| format!("https://www.lcsc.com/product-detail/C{code}.html")),
@@ -310,16 +326,22 @@ fn lookup_mouser(ctx: &Ctx, mpns: &[String]) -> Result<Lookup, String> {
     let mut all = Lookup::default();
     for (i, chunk) in mpns.chunks(MOUSER_BATCH).enumerate() {
         if i > 0 {
-            (ctx.sleep)(Duration::from_secs(2));
+            (ctx.sleep)(MOUSER_PAUSE);
         }
         let mut url = Url::parse("https://api.mouser.com/api/v1/search/partnumber").unwrap();
         url.query_pairs_mut().append_pair("apiKey", key.trim());
         let body = json!({ "SearchByPartRequest": { "mouserPartNumber": chunk.join("|"), "partSearchOptions": "Exact" } }).to_string();
-        let text = send(ctx, "mouser", Req { url: url.to_string(), headers: vec![("Accept".into(), "application/json".into())], body: Body::Json(body) })?;
-        let v: Value = serde_json::from_str(&text).map_err(|_| "mouser sent an answer KiVi can't read".to_string())?;
-        let l = parse_mouser(&v, chunk)?;
-        all.parts.extend(l.parts);
-        all.not_found.extend(l.not_found);
+        let step = send(ctx, "mouser", Req { url: url.to_string(), headers: vec![("Accept".into(), "application/json".into())], body: Body::Json(body) }).and_then(|text| {
+            let v: Value = serde_json::from_str(&text).map_err(|_| "mouser sent an answer KiVi can't read".to_string())?;
+            parse_mouser(&v, chunk)
+        });
+        match step {
+            Ok(l) => {
+                all.parts.extend(l.parts);
+                all.not_found.extend(l.not_found);
+            }
+            Err(e) => return partial(all, e),
+        }
     }
     Ok(all)
 }
@@ -339,7 +361,7 @@ fn digikey_token(ctx: &Ctx, id: &str, secret: &str, fresh: bool) -> Result<Strin
     let body = send(ctx, "digikey", req)?;
     let v: Value = serde_json::from_str(&body).map_err(|_| "digikey sent an answer KiVi can't read".to_string())?;
     let value = v["access_token"].as_str().ok_or("digikey sent no token")?.to_string();
-    // Valid for 10 minutes; renewed a little early.
+    // DigiKey's FAQ says 30 minutes; if the answer has no lifetime, assume 10, and renew a little early.
     let secs = v["expires_in"].as_u64().unwrap_or(600).saturating_sub(30).max(10);
     *ctx.token.lock().unwrap_or_else(|e| e.into_inner()) = Some(Token { client_id: id.into(), value: value.clone(), expires: Instant::now() + Duration::from_secs(secs) });
     Ok(value)
@@ -355,11 +377,14 @@ fn lookup_digikey(ctx: &Ctx, mpns: &[String], currency: &str) -> Result<Lookup, 
     let mut out = Lookup::default();
     for (i, mpn) in mpns.iter().enumerate() {
         if i > 0 {
-            (ctx.sleep)(Duration::from_millis(300));
+            (ctx.sleep)(DIGIKEY_PAUSE);
         }
         let mut fresh = false;
         let body = loop {
-            let token = digikey_token(ctx, &id, &secret, fresh)?;
+            let token = match digikey_token(ctx, &id, &secret, fresh) {
+                Ok(t) => t,
+                Err(e) => return partial(out, e),
+            };
             let req = Req {
                 url: "https://api.digikey.com/products/v4/search/keyword".into(),
                 headers: vec![
@@ -373,10 +398,11 @@ fn lookup_digikey(ctx: &Ctx, mpns: &[String], currency: &str) -> Result<Lookup, 
             match send(ctx, "digikey", req) {
                 // An expired token (the cache outlived it): one new token, one retry.
                 Err(e) if e.starts_with("rejected") && !fresh => fresh = true,
-                other => break other?,
+                Ok(b) => break b,
+                Err(e) => return partial(out, e),
             }
         };
-        let v: Value = serde_json::from_str(&body).map_err(|_| "digikey sent an answer KiVi can't read".to_string())?;
+        let Ok(v) = serde_json::from_str::<Value>(&body) else { return partial(out, "digikey sent an answer KiVi can't read".into()) };
         match parse_digikey(&v, mpn, currency) {
             Some(p) => out.parts.push(p),
             None => out.not_found.push(mpn.clone()),
@@ -389,18 +415,31 @@ fn lookup_lcsc(ctx: &Ctx, mpns: &[String]) -> Result<Lookup, String> {
     let mut out = Lookup::default();
     for (i, mpn) in mpns.iter().enumerate() {
         if i > 0 {
-            (ctx.sleep)(Duration::from_millis(500));
+            (ctx.sleep)(LCSC_PAUSE);
         }
         let mut url = Url::parse("https://jlcsearch.tscircuit.com/api/search").unwrap();
         url.query_pairs_mut().append_pair("q", mpn).append_pair("limit", "20");
-        let body = send(ctx, "lcsc", Req { url: url.to_string(), headers: vec![("Accept".into(), "application/json".into())], body: Body::None })?;
-        let v: Value = serde_json::from_str(&body).map_err(|_| "jlcsearch sent an answer KiVi can't read".to_string())?;
+        let body = match send(ctx, "lcsc", Req { url: url.to_string(), headers: vec![("Accept".into(), "application/json".into())], body: Body::None }) {
+            Ok(b) => b,
+            Err(e) => return partial(out, e),
+        };
+        let Ok(v) = serde_json::from_str::<Value>(&body) else { return partial(out, "jlcsearch sent an answer KiVi can't read".into()) };
         match parse_lcsc(&v, mpn) {
             Some(p) => out.parts.push(p),
             None => out.not_found.push(mpn.clone()),
         }
     }
     Ok(out)
+}
+
+/// A provider stopped answering: with nothing fetched yet that is an error, else what was fetched comes back
+/// with the reason (the page shows it with a note and doesn't cache what wasn't answered).
+fn partial(mut done: Lookup, e: String) -> Result<Lookup, String> {
+    if done.parts.is_empty() && done.not_found.is_empty() {
+        return Err(e);
+    }
+    done.error = Some(e);
+    Ok(done)
 }
 
 /// Part numbers worth sending: trimmed, plausible, each once.
@@ -488,10 +527,12 @@ mod tests {
          {"DigiKeyProductNumber":"311-10.0KLRTR-ND","PackageType":{"Name":"Tape & Reel (TR)"},"StandardPricing":[{"BreakQuantity":10000,"UnitPrice":0.0012,"TotalPrice":12}],"MinimumOrderQuantity":10000},
          {"DigiKeyProductNumber":"311-10.0KLRCT-ND","PackageType":{"Name":"Cut Tape (CT)"},"StandardPricing":[{"BreakQuantity":1,"UnitPrice":0.1,"TotalPrice":0.1},{"BreakQuantity":100,"UnitPrice":0.0187,"TotalPrice":1.87}],"MinimumOrderQuantity":1}]},
       {"ManufacturerProductNumber":"RC0402FR-0710KLX","Manufacturer":{"Name":"Other"},"ProductStatus":{"Status":"Obsolete"}}]}"#;
+    // Synthetic: made up in the shape jlcsearch answers with. (Live, jlcsearch finds most passives' MPNs poorly.)
     const LCSC: &str = r#"{"components":[
-      {"lcsc":25744,"mfr":"0603WAF1002T5E","package":"0603","is_basic":true,"description":"100mW 10kΩ ±1%","stock":37000000,"price":0.00084},
-      {"lcsc":99,"mfr":"0603WAF1002T5E","package":"0603","description":"dup, less stock","stock":10,"price":0.5},
-      {"lcsc":1,"mfr":"0603WAF1002T5E-X","stock":9999999,"price":9}]}"#;
+      {"lcsc":25744,"mfr":"SYNTH-LCSC-0001","package":"0603","is_basic":true,"description":"100mW 10kΩ ±1%","stock":37000000,"price":0.00084},
+      {"lcsc":99,"mfr":"SYNTH-LCSC-0001","package":"0603","description":"dup, less stock","stock":10,"price":0.5},
+      {"lcsc":1,"mfr":"SYNTH-LCSC-0001-X","stock":9999999,"price":9},
+      {"lcsc":25744,"mfr":"SYNTH-UNCHECKED","stock":null,"stock_checked_at":"2026-01-01","price":0.1}]}"#;
 
     fn names(v: &[&str]) -> Vec<String> {
         v.iter().map(|s| s.to_string()).collect()
@@ -511,14 +552,14 @@ mod tests {
         let l = parse_mouser(&v, &names(&["GRM155R71C104KA88D", "old-part", "GONE-1", "MISSING"])).unwrap();
         assert_eq!(l.not_found, vec!["MISSING"]);
         let p = &l.parts[0];
-        assert_eq!((p.provider.as_str(), p.lifecycle.as_str(), p.stock, p.moq), ("mouser", "active", 2648712, 1));
+        assert_eq!((p.provider.as_str(), p.lifecycle.as_str(), p.stock, p.moq), ("mouser", "active", Some(2648712), 1));
         assert_eq!(p.price_breaks.len(), 3);
         assert_eq!(p.price_breaks[1], PriceBreak { qty: 100, price: 0.016, currency: "USD".into() });
         assert_eq!(p.price_breaks[2].price, 0.0089);
         assert_eq!(l.parts[1].lifecycle, "eol");
         assert_eq!((l.parts[1].moq, l.parts[1].price_breaks[0].price, l.parts[1].price_breaks[0].currency.as_str()), (5, 1.25, "EUR"));
         assert_eq!(l.parts[2].lifecycle, "obsolete");
-        assert_eq!(l.parts[2].stock, 0);
+        assert_eq!(l.parts[2].stock, Some(0));
     }
 
     #[test]
@@ -532,7 +573,7 @@ mod tests {
     fn digikey_fixture() {
         let v: Value = serde_json::from_str(DIGIKEY).unwrap();
         let p = parse_digikey(&v, "rc0402fr-0710kl", "EUR").unwrap();
-        assert_eq!((p.lifecycle.as_str(), p.stock, p.manufacturer.as_str()), ("active", 5_000_000, "YAGEO"));
+        assert_eq!((p.lifecycle.as_str(), p.stock, p.manufacturer.as_str()), ("active", Some(5_000_000), "YAGEO"));
         assert_eq!(p.price_breaks.len(), 2, "the cut-tape variation, not the reel");
         assert_eq!(p.price_breaks[1], PriceBreak { qty: 100, price: 0.0187, currency: "EUR".into() });
         assert_eq!(p.datasheet.as_deref(), Some("https://www.yageo.com/ds.pdf"));
@@ -546,11 +587,15 @@ mod tests {
     #[test]
     fn lcsc_fixture() {
         let v: Value = serde_json::from_str(LCSC).unwrap();
-        let p = parse_lcsc(&v, "0603WAF1002T5E").unwrap();
-        assert_eq!((p.stock, p.lifecycle.as_str()), (37_000_000, "unknown"));
+        let p = parse_lcsc(&v, "SYNTH-LCSC-0001").unwrap();
+        assert_eq!((p.stock, p.lifecycle.as_str()), (Some(37_000_000), "unknown"));
         assert_eq!(p.url.as_deref(), Some("https://www.lcsc.com/product-detail/C25744.html"));
         assert_eq!(p.price_breaks, vec![PriceBreak { qty: 1, price: 0.00084, currency: "USD".into() }]);
         assert!(parse_lcsc(&v, "0603").is_none());
+        let u = parse_lcsc(&v, "synth-unchecked").unwrap();
+        assert_eq!(u.stock, None, "a null stock is unknown, not out of stock");
+        let j = serde_json::to_value(&u).unwrap();
+        assert!(j["stock"].is_null());
     }
 
     // ---- orchestration with a fake network ----
@@ -634,7 +679,7 @@ mod tests {
         let cache = Mutex::new(None);
         let slept = RefCell::new(0);
         let sleep = |d: Duration| {
-            assert_eq!(d, Duration::from_secs(2));
+            assert_eq!(d, Duration::from_millis(2200));
             *slept.borrow_mut() += 1;
         };
         let empty = r#"{"Errors":[],"SearchResults":{"Parts":[]}}"#;
@@ -671,6 +716,37 @@ mod tests {
         assert!(lookup("lcsc", &names(&["A"]), "US\n", &ctx).is_err());
         assert!(lookup("other", &names(&["A"]), "USD", &ctx).is_err());
         assert_eq!(lookup("lcsc", &[], "USD", &ctx).unwrap(), Lookup::default());
+    }
+
+    #[test]
+    fn digikey_prefers_exact_matches() {
+        let v: Value = serde_json::from_str(r#"{"ExactMatches":[{"ManufacturerProductNumber":"ABC-1","Manufacturer":{"Name":"Exact"},"QuantityAvailable":7}],"Products":[{"ManufacturerProductNumber":"ABC-1","Manufacturer":{"Name":"Ranked"}}]}"#).unwrap();
+        assert_eq!(parse_digikey(&v, "abc-1", "USD").unwrap().manufacturer, "Exact");
+        let only: Value = serde_json::from_str(r#"{"ExactMatches":[],"Products":[{"ManufacturerProductNumber":"ABC-2","Manufacturer":{"Name":"Ranked"}}]}"#).unwrap();
+        assert_eq!(parse_digikey(&only, "ABC-2", "USD").unwrap().manufacturer, "Ranked");
+    }
+
+    #[test]
+    fn a_failure_part_way_returns_what_was_fetched() {
+        let cache = Mutex::new(None);
+        let sleep = |_: Duration| {};
+        let empty = r#"{"Errors":[],"SearchResults":{"Parts":[]}}"#;
+        // Mouser: the second batch of ten is rate limited.
+        let http = Fake::new(vec![(200, empty), (429, "")]);
+        let ctx = Ctx { http: &http, key: &keys, sleep: &sleep, token: &cache };
+        let many: Vec<String> = (0..15).map(|i| format!("PART{i}")).collect();
+        let l = lookup("mouser", &many, "USD", &ctx).unwrap();
+        assert_eq!(l.not_found.len(), 10);
+        assert!(l.error.as_deref().unwrap().starts_with("rate limited"));
+        // The first request failing is still an error.
+        let http = Fake::new(vec![(429, "")]);
+        let ctx = Ctx { http: &http, key: &keys, sleep: &sleep, token: &cache };
+        assert!(lookup("mouser", &many, "USD", &ctx).unwrap_err().starts_with("rate limited"));
+        // jlcsearch: the second number fails with a 503.
+        let http = Fake::new(vec![(200, LCSC), (503, "")]);
+        let ctx = Ctx { http: &http, key: &keys, sleep: &sleep, token: &cache };
+        let l = lookup("lcsc", &names(&["SYNTH-LCSC-0001", "B"]), "USD", &ctx).unwrap();
+        assert_eq!((l.parts.len(), l.error.as_deref()), (1, Some("lcsc answered HTTP 503")));
     }
 
     /// Live check, by hand only: `cargo test --manifest-path src-tauri/Cargo.toml --lib -- --ignored live_sourcing`

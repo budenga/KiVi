@@ -13,7 +13,7 @@ export function lifecycleHtml(info) {
 
 /** Stock, red-ish (the warn tag) when it can't cover `needed`. */
 export function stockHtml(info, needed) {
-  if (!info) return `<span class="muted">—</span>`;
+  if (!info || info.stock === null) return `<span class="muted" title="The provider gives no stock figure">—</span>`;
   const n = info.stock.toLocaleString("en");
   return info.stock < needed ? `<span class="tag warn" title="${esc(`${needed} needed`)}">${esc(n)}</span>` : esc(n);
 }

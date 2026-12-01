@@ -56,6 +56,8 @@ export function createSourcing({ invoke, cache, now = () => Date.now() }) {
             errors[provider] = String(e?.message ?? e);
             break; // a refused key or a rate limit won't get better with the next chunk
           }
+          // A provider that stopped part-way (rate limit…) still gave what it had; the rest isn't cached and a note says so.
+          if (answer?.error) errors[provider] = `partial: ${answer.error}`;
           for (const raw of answer?.parts ?? []) {
             const part = normalisePart(raw);
             if (!part) continue;
@@ -64,6 +66,7 @@ export function createSourcing({ invoke, cache, now = () => Date.now() }) {
           }
           done += chunk.length;
           onProgress(done, total);
+          if (answer?.error) break;
         }
       }
       const info = new Map();

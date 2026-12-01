@@ -4,7 +4,7 @@
 // Node and in the pages.
 //
 // A provider's part (from the Rust side): {provider, mpn, manufacturer, description,
-// lifecycle ("active"|"nrnd"|"eol"|"obsolete"|"unknown"), stock, moq,
+// lifecycle ("active"|"nrnd"|"eol"|"obsolete"|"unknown"), stock (null = unknown), moq,
 // priceBreaks: [{qty, price, currency}], url, datasheet}.
 
 import { mpnOf } from "../bom/model.js";
@@ -51,7 +51,7 @@ export function normalisePart(p) {
     manufacturer: String(p.manufacturer ?? ""),
     description: String(p.description ?? ""),
     lifecycle: p.lifecycle in LIFECYCLE_RANK ? p.lifecycle : "unknown",
-    stock: n(p.stock),
+    stock: p.stock === null || p.stock === undefined ? null : n(p.stock), // null: the provider doesn't say (not the same as 0)
     moq: Math.max(1, n(p.moq)),
     priceBreaks: (Array.isArray(p.priceBreaks) ? p.priceBreaks : [])
       .filter((b) => b && Number.isFinite(b.price) && b.price >= 0)
@@ -80,7 +80,7 @@ export function unitPrice(part, qty) {
 export function combine(parts) {
   const list = PROVIDER_ORDER.map((id) => parts.find((p) => p?.provider === id)).filter(Boolean);
   if (!list.length) return null;
-  const base = list.find((p) => p.priceBreaks.length || p.stock) ?? list[0];
+  const base = list.find((p) => p.priceBreaks.length || p.stock) ?? list.find((p) => p.stock !== null) ?? list[0];
   const lifecycle = list.map((p) => p.lifecycle).reduce((w, l) => (LIFECYCLE_RANK[l] > LIFECYCLE_RANK[w] ? l : w), "unknown");
   return { ...base, lifecycle, providers: list.map((p) => p.provider) };
 }
@@ -99,7 +99,7 @@ export function partWarnings(info, needed) {
   const out = [];
   const lc = lifecycleWarning(info.lifecycle);
   if (lc) out.push(lc.toLowerCase());
-  if (info.stock < needed) out.push(info.stock ? `only ${info.stock} in stock for ${needed}` : "out of stock");
+  if (info.stock !== null && info.stock < needed) out.push(info.stock ? `only ${info.stock} in stock for ${needed}` : "out of stock");
   return out;
 }
 

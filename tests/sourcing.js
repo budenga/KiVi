@@ -98,6 +98,15 @@ eq([formatPrice(0.016, "USD"), formatPrice(0.0187, "EUR"), formatPrice(2.5, "GBP
 check(isFresh({ at: 1000 }, 1000 + CACHE_TTL_MS - 1) && !isFresh({ at: 1000 }, 1000 + CACHE_TTL_MS) && !isFresh(undefined, 5) && !isFresh({ at: 5000 }, 1000), "24 h TTL, nothing from the future");
 check(cacheKey("mouser", " ABC ", "EUR") === "mouser:abc" && cacheKey("digikey", "ABC", "EUR") === "digikey/EUR:abc", "cache keys");
 
+// unknown stock (jlcsearch's null) is not out of stock
+{
+  const u = normalisePart({ provider: "lcsc", mpn: "U", stock: null, priceBreaks: [] });
+  check(u.stock === null, "null stock stays unknown");
+  eq(partWarnings(u, 100), [], "no stock warning for unknown stock");
+  check(/—/.test(stockHtml(u, 100)) && !/tag/.test(stockHtml(u, 100)), "unknown stock shows a dash, not a warning");
+  check(combine([part("lcsc", "U", { stock: null, priceBreaks: [] }), part("mouser", "U", { stock: 0, priceBreaks: [] })]).provider === "mouser", "a known zero beats an unknown stock");
+}
+
 // ---- the lookup with a fake invoke and a memory cache ----
 {
   const mem = new Map();
@@ -133,6 +142,13 @@ check(cacheKey("mouser", " ABC ", "EUR") === "mouser:abc" && cacheKey("digikey",
   fail = "mouser";
   r = await s.lookup(["A"], opts);
   check(/rejected/.test(r.errors.mouser) && r.info.get("a").provider === "lcsc" && ![...mem.keys()].some((k) => k.startsWith("mouser")), "failing provider: error noted, other still answers, no failure cached");
+  // a provider that stopped part-way: what it gave is shown (and cached), the rest is not, and a note says so
+  mem.clear();
+  fail = null;
+  const partialInvoke = async (cmd, args) => (args.provider === "lcsc" ? { parts: [{ ...part("lcsc", "A"), stock: 3 }], notFound: [], error: "rate limited: lcsc says too many requests, try again in a minute" } : { parts: [], notFound: [] });
+  const ps = createSourcing({ invoke: partialInvoke, cache, now: () => t });
+  r = await ps.lookup(["A", "B"], { providers: ["lcsc"], currency: "USD" });
+  check(/^partial: rate limited/.test(r.errors.lcsc) && r.info.has("a") && !r.info.has("b") && [...mem.keys()].join() === "lcsc:a", "partial answer: shown with a note, only the answered part cached");
   // a corrupt cache entry is ignored
   mem.clear();
   mem.set("lcsc:a", { at: t, part: { provider: "lcsc" } });
