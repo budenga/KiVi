@@ -30,9 +30,6 @@ export function joinAccount(meta, secret) {
 /** An account in settings that still holds its token (earlier versions, or the keychain wasn't available). */
 export const needsMigration = (acc) => !!acc?.token && !acc.inKeychain;
 
-/** The signed-in token of an account from settings and the store's secrets, or null. */
-export const tokenFrom = (acc, secret) => (acc?.inKeychain ? secret?.token ?? null : acc?.token ?? null);
-
 /**
  * Settings as the app sees them: every keychain account joined with its secret.
  * @param {object} s  settings as stored
