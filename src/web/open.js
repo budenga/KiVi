@@ -15,5 +15,6 @@ export function viewerHref(text) {
   // An address goes in as typed (the viewer reads trees and commits from it); a shorthand is owner/repo.
   const isUrl = /^https?:\/\//i.test(t) || /^(www\.)?[a-z0-9-]+(\.[a-z0-9-]+)+\//i.test(t);
   const value = isUrl ? (/^https?:/i.test(t) ? t : `https://${t}`) : t.replace(/\.git$/, "");
-  return `index.html#${new URLSearchParams({ [parsed.forge.hashKey]: value })}`;
+  // encodeURIComponent, not URLSearchParams: the tests run under gjs, which has no URLSearchParams.
+  return `index.html#${parsed.forge.hashKey}=${encodeURIComponent(value)}`;
 }
