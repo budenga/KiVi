@@ -31,6 +31,12 @@ export function kicadDemos(sub = "") {
   return sub ? `${dir}/${sub}` : dir;
 }
 
+/** The tests directory (works in gjs, which has no global URL, and in Node). */
+export function testDir() {
+  if (isGjs) return gjs.testsDir();
+  return node.path.dirname(node.url.fileURLToPath(import.meta.url));
+}
+
 /** Exit with a failing status when `failures` > 0 (gjs and Node). */
 export function finish(failures) {
   if (isGjs) imports.system.exit(failures ? 1 : 0);

@@ -1,6 +1,6 @@
 // ERC/DRC report parsing and comparison (gjs or Node), on reports kicad-cli 10.0.1 wrote for the pic_programmer demo.
 //   gjs -m tests/checks.js        node tests/checks.js
-import { readText, finish } from "./compat.js";
+import { readText, finish, testDir } from "./compat.js";
 import { parseReport, diffChecks, itemRef, itemNet, countBySeverity, decodeChecksComment } from "../src/checks/model.js";
 
 let failures = 0;
@@ -8,7 +8,7 @@ const check = (cond, msg) => {
   print(`${cond ? "  ok  " : "  FAIL"} ${msg}`);
   if (!cond) failures++;
 };
-const dir = new URL("./fixtures/checks/", import.meta.url).pathname;
+const dir = `${testDir()}/fixtures/checks/`;
 const erc = JSON.parse(readText(`${dir}pic_programmer-erc.json`));
 const drc = JSON.parse(readText(`${dir}pic_programmer-drc.json`));
 
