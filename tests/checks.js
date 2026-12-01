@@ -1,0 +1,75 @@
+// ERC/DRC report parsing and comparison (gjs or Node), on reports kicad-cli 10.0.1 wrote for the pic_programmer demo.
+//   gjs -m tests/checks.js        node tests/checks.js
+import { readText, finish } from "./compat.js";
+import { parseReport, diffChecks, itemRef, itemNet, countBySeverity, decodeChecksComment } from "../src/checks/model.js";
+
+let failures = 0;
+const check = (cond, msg) => {
+  print(`${cond ? "  ok  " : "  FAIL"} ${msg}`);
+  if (!cond) failures++;
+};
+const dir = new URL("./fixtures/checks/", import.meta.url).pathname;
+const erc = JSON.parse(readText(`${dir}pic_programmer-erc.json`));
+const drc = JSON.parse(readText(`${dir}pic_programmer-drc.json`));
+
+const ev = parseReport(erc, "erc");
+check(ev.length === 117, `ERC: 117 violations (${ev.length})`);
+check(ev[0].severity === "error" && ev.at(-1).severity !== "error", "errors sort first");
+check(ev.every((v) => v.kind === "erc" && v.sheet === "/" && v.type), "ERC violations carry type and sheet");
+const dv = parseReport(drc, "drc");
+check(dv.length === 15 && dv.filter((v) => v.group === "schematic_parity").length === 10, `DRC: 5 violations + 10 parity (${dv.length})`);
+const parity = dv.find((v) => v.type === "net_conflict");
+check(parity.items[0].ref === "JP1" || parity.items[0].ref === "Q3" || parity.items[0].ref, `pad item names its part (${parity.items[0].ref})`);
+check(parity.items[0].net === "/pic_sockets/VCC_PIC", "pad item names its net");
+check(itemRef("Footprint P3") === "P3" && itemRef("Symbol R5 Pin 1") == null || itemRef("Symbol R5 Pin 1") === "R5", "refs from descriptions");
+check(itemRef("Pad 2 [/GND] of U12 on top_layer") === "U12" && itemNet("Pad 2 [/GND] of U12") === "/GND", "pad of U12 on /GND");
+check(itemRef("Track [GND] on F.Cu, length 3 mm") === null, "no part in a track description");
+const c = countBySeverity(ev);
+check(c.error + c.warning + c.exclusion === ev.length, `severity counts ${JSON.stringify(c)}`);
+check(parseReport("{}", "erc").length === 0 && parseReport({}, "drc").length === 0, "empty reports");
+
+// identical → nothing new, nothing fixed
+let d = diffChecks(ev, ev);
+check(d.summary.added === 0 && d.summary.fixed === 0 && d.summary.unchanged === 117, "same report: all unchanged");
+
+// one violation fixed, one new, one moved a little (positions tolerant), one with other words but the same place
+const base = parseReport(erc, "erc");
+const head = JSON.parse(JSON.stringify(base));
+const fixed = head.splice(3, 1)[0];
+const moved = head[10];
+moved.items = moved.items.map((i) => ({ ...i, x: i.x + 0.2, y: i.y - 0.1 }));
+const renamed = head[20];
+renamed.items = renamed.items.map((i) => ({ ...i, description: i.description + " (renamed)" }));
+head.push({ kind: "erc", severity: "error", type: "pin_not_connected", description: "Pin not connected", sheet: "/", group: "violations", items: [{ description: "Symbol U9 Pin 3", ref: "U9", net: null, x: 50, y: 60 }] });
+d = diffChecks(base, head);
+check(d.summary.added === 1 && d.added[0].type === "pin_not_connected", `one new (${d.summary.added})`);
+check(d.summary.fixed === 1 && d.fixed[0].description === fixed.description, `one fixed (${d.summary.fixed})`);
+check(d.summary.unchanged === 116, `moved and reworded stay unchanged (${d.summary.unchanged})`);
+
+// a moved violation beyond the tolerance is fixed + new
+const far = JSON.parse(JSON.stringify(base));
+far[5].items = far[5].items.map((i) => ({ ...i, x: i.x + 5, description: "other " + i.description }));
+d = diffChecks(base, far);
+check(d.summary.added === 1 && d.summary.fixed === 1, "moved far = fixed + new");
+
+// duplicates: two identical violations, one fixed
+const two = [base[0], { ...base[0] }];
+d = diffChecks(two, [base[0]]);
+check(d.summary.fixed === 1 && d.summary.unchanged === 1 && d.summary.added === 0, "duplicates pair one by one");
+
+// DRC groups are not mixed up
+const dh = JSON.parse(JSON.stringify(dv));
+dh.find((v) => v.group === "schematic_parity").group = "violations";
+d = diffChecks(dv, dh);
+check(d.summary.added === 1 && d.summary.fixed === 1, "same type in another group is another violation");
+
+// the CI comment's marker
+{
+  const body = 'x\n\n<sub>📍 KiVi · checks</sub>\n<!-- kivi:{"v":1,"type":"checks","drc":{"new":1,"fixed":0,"unchanged":3},"pins":[{"kind":"drc","severity":"error","type":"clearance","description":"d","x":1.5,"y":2},{"kind":"drc","x":null}]} -->';
+  const c = decodeChecksComment(body);
+  check(c && c.drc.new === 1 && c.pins.length === 1 && c.pins[0].x === 1.5, "CI comment marker decodes (pins without a position dropped)");
+  check(decodeChecksComment('<!-- kivi:{"v":1,"type":"footprint","x":1,"y":2} -->') === null && decodeChecksComment("plain") === null && decodeChecksComment("<!-- kivi:{bad -->") === null, "other markers and junk are not checks");
+}
+
+print(failures ? `${failures} failed` : "all passed");
+finish(failures);

@@ -131,6 +131,39 @@ a branch (local and the forge's ones for a local copy), its latest commit or an 
 or a local copy's working files. A branch on the before side counts from where
 the after side left it, like a pull request; a commit is compared as it is.
 
+## ERC and DRC checks
+
+In the desktop app with KiCad linked (Settings → KiCad), the visual diff lists a
+**<project> — checks** entry for every project whose schematic or board changed.
+**Run ERC/DRC** runs KiCad's own electrical and design rules checks (through its
+`kicad-cli`, KiCad 8 or later) on both versions, and lists the violations the new
+version **adds**, those it **fixes** and how many stay. A violation is the same one
+when it has the same type, place in the hierarchy and parts, or the same spot
+within half a millimetre. New violations are pinned on the After side (magenta
+rings); click one in the list to go there (the sheet or board must be among the
+changed files). Reports are kept per version of KiCad and files, so running again
+on the same commits is instant. The project's design files are written to a
+temporary folder for the run and deleted afterwards; nothing is sent anywhere.
+Without KiCad linked the button is greyed out and says why.
+
+### Checks in CI
+
+`docs/actions/kivi-checks.yml` is a GitHub Actions workflow for a hardware
+repository (not for KiVi itself): on every pull request it runs ERC and DRC on the
+base and the head in KiCad's official container, compares them with
+`tools/kivi_checks.py` (standard library only; copy it to `.github/kivi_checks.py`)
+and posts, or updates, one comment per project: counts, a table of the new
+violations and a marker KiVi can read:
+
+```
+<!-- kivi:{"v":1,"type":"checks","drc":{"new":1,"fixed":0,"unchanged":14},
+       "pins":[{"kind":"drc","severity":"error","type":"clearance","description":"…",
+                "x":90,"y":50,"ref":"U405","net":"GND"}]} -->
+```
+
+Pull requests from forks can't be commented on with the default token; the comment
+job is skipped for them. Try it on a branch of one of your own repositories first.
+
 ## Pull requests
 
 The second icon in the header lists open pull requests (and GitLab merge

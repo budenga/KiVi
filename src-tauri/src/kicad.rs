@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 #[derive(Serialize, Debug)]
@@ -180,6 +180,162 @@ pub fn kicad_open(program: String, project: String) -> Result<(), String> {
     Ok(())
 }
 
+
+// ---- running kicad-cli on project files (ERC/DRC checks, fabrication outputs) ----
+
+/// One project file handed over by the page: a path relative to the project's
+/// folder and its text (KiCad's design files are all text).
+#[derive(Deserialize, Debug)]
+pub struct ProjectFile {
+    path: String,
+    text: String,
+}
+
+/// Longest a kicad-cli run may take before it is stopped.
+const CLI_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// Files the project is written out with; nothing else is accepted, so a page
+/// can't make this command write an arbitrary file.
+fn is_design_file(rel: &Path) -> bool {
+    let name = rel.file_name().and_then(|n| n.to_str()).unwrap_or("").to_ascii_lowercase();
+    if name == "sym-lib-table" || name == "fp-lib-table" {
+        return true;
+    }
+    matches!(rel.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).as_deref(), Some("kicad_pro" | "kicad_sch" | "kicad_pcb" | "kicad_dru" | "kicad_wks"))
+}
+
+/// A project path from the page, as a safe relative path: no `..`, no absolute
+/// or drive paths, no backslashes, only KiCad design files.
+fn safe_rel(path: &str) -> Result<PathBuf, String> {
+    let bad = path.is_empty() || path.contains('\\') || path.contains('\0') || path.starts_with('/') || path.as_bytes().get(1) == Some(&b':');
+    if bad || path.split('/').any(|c| c.is_empty() || c == "." || c == "..") {
+        return Err(format!("{path}: not a path inside the project"));
+    }
+    let rel = PathBuf::from(path);
+    if !is_design_file(&rel) {
+        return Err(format!("{path}: only KiCad design files can be used"));
+    }
+    Ok(rel)
+}
+
+/// A temporary folder holding a project's files; removed when dropped.
+pub struct Scratch(PathBuf);
+
+impl Scratch {
+    pub fn dir(&self) -> &Path {
+        &self.0
+    }
+
+    /// Write `files` into a fresh folder, refusing unsafe or non-design paths.
+    pub fn with_files(files: &[ProjectFile]) -> Result<Scratch, String> {
+        static COUNTER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+        let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("kivi-cli-{}-{n}-{nonce}", std::process::id()));
+        std::fs::create_dir_all(&dir).map_err(|e| format!("Couldn't make a temporary folder: {e}"))?;
+        let scratch = Scratch(dir); // removed on any error below
+        for f in files {
+            let rel = safe_rel(&f.path)?;
+            let full = scratch.0.join(&rel);
+            if let Some(parent) = full.parent() {
+                std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            }
+            std::fs::write(&full, &f.text).map_err(|e| format!("{}: {e}", f.path))?;
+        }
+        Ok(scratch)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// `kicad-cli` next to the linked `kicad` program.
+fn cli_of(program: &str) -> Result<PathBuf, String> {
+    let program = find_program(Path::new(program)).ok_or("KiCad isn't there any more: link it again in Settings")?;
+    Ok(program.with_file_name(format!("kicad-cli{EXE}")))
+}
+
+/// Drop what could carry a credential from a child's environment: KiVi keeps
+/// its tokens in the credential store, but the shell that started it may not.
+fn without_tokens(cmd: &mut Command) {
+    for (k, _) in std::env::vars() {
+        let up = k.to_ascii_uppercase();
+        if ["TOKEN", "SECRET", "PASSWORD", "API_KEY", "APIKEY", "CREDENTIAL"].iter().any(|w| up.contains(w)) || up.starts_with("GITHUB_") || up.starts_with("GITLAB_") || up == "GH_TOKEN" {
+            cmd.env_remove(&k);
+        }
+    }
+}
+
+/// Run `kicad-cli args…` in `cwd`; stopped after `timeout`. stdout and stderr
+/// go to files in `cwd` (read back for the error message), so they can't fill a pipe.
+fn run_cli(cli: &Path, args: &[&str], cwd: &Path, timeout: std::time::Duration) -> Result<(), String> {
+    let log = cwd.join(".kicad-cli.log");
+    let out = std::fs::File::create(&log).map_err(|e| e.to_string())?;
+    let err = out.try_clone().map_err(|e| e.to_string())?;
+    let mut cmd = Command::new(cli);
+    cmd.args(args).current_dir(cwd).stdin(Stdio::null()).stdout(Stdio::from(out)).stderr(Stdio::from(err));
+    outside_appimage(&mut cmd);
+    without_tokens(&mut cmd);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    let mut child = cmd.spawn().map_err(|e| format!("{}: {e}", cli.display()))?;
+    let start = std::time::Instant::now();
+    let status = loop {
+        match child.try_wait().map_err(|e| e.to_string())? {
+            Some(s) => break s,
+            None if start.elapsed() > timeout => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("kicad-cli took longer than {} s and was stopped", timeout.as_secs()));
+            }
+            None => std::thread::sleep(std::time::Duration::from_millis(100)),
+        }
+    };
+    if !status.success() {
+        let text = std::fs::read_to_string(&log).unwrap_or_default();
+        let tail: Vec<&str> = text.lines().filter(|l| !l.starts_with("Fontconfig")).rev().take(4).collect();
+        return Err(format!("kicad-cli failed: {}", tail.into_iter().rev().collect::<Vec<_>>().join(" ")));
+    }
+    Ok(())
+}
+
+/// Run KiCad's electrical (`erc`) or design (`drc`) rules check on a project and
+/// return its JSON report. `files` is the project as the page has it (design files
+/// only, written to a temporary folder that is deleted afterwards); `target` is the
+/// schematic (erc) or board (drc) to check, one of `files`.
+#[tauri::command]
+pub async fn kicad_check(program: String, files: Vec<ProjectFile>, kind: String, target: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let ext = match kind.as_str() {
+            "erc" => "kicad_sch",
+            "drc" => "kicad_pcb",
+            _ => return Err(format!("Unknown check {kind}")),
+        };
+        let target_rel = safe_rel(&target)?;
+        if !target_rel.extension().is_some_and(|e| e.eq_ignore_ascii_case(ext)) || !files.iter().any(|f| f.path == target) {
+            return Err(format!("{target}: not a .{ext} file of this project"));
+        }
+        let cli = cli_of(&program)?;
+        let work = Scratch::with_files(&files)?;
+        let target_name = target_rel.to_string_lossy().into_owned();
+        let args: Vec<&str> = if kind == "erc" {
+            vec!["sch", "erc", "--format", "json", "--severity-all", "-o", "kivi-report.json", &target_name]
+        } else {
+            vec!["pcb", "drc", "--format", "json", "--severity-all", "--schematic-parity", "-o", "kivi-report.json", &target_name]
+        };
+        run_cli(&cli, &args, work.dir(), CLI_TIMEOUT)?;
+        std::fs::read_to_string(work.dir().join("kivi-report.json")).map_err(|_| "kicad-cli wrote no report".to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// The AppImage's launcher points GTK, GIO and XDG_DATA_DIRS into the image
 /// (`$APPDIR/usr/…`). KiCad must start with the system's own, so those entries
 /// are dropped from what the child inherits (and KiVi's own GTK_USE_PORTAL, picker.rs).
@@ -313,6 +469,80 @@ mod tests {
                 ("APPDIR".to_string(), None),
             ]
         );
+    }
+
+    #[test]
+    fn project_paths_are_checked() {
+        for ok in ["a.kicad_pro", "sub/dir/b.KICAD_SCH", "fp-lib-table", "x/sym-lib-table", "r.kicad_dru"] {
+            assert!(safe_rel(ok).is_ok(), "{ok}");
+        }
+        for bad in ["", "/etc/passwd", "../a.kicad_pcb", "a/../../b.kicad_pcb", "a//b.kicad_pcb", "./a.kicad_pcb", "C:/x.kicad_pcb", "a\\b.kicad_pcb", "notes.txt", "a.kicad_pcb.sh", "a/.kicad_x", "evil\0.kicad_pcb"] {
+            assert!(safe_rel(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn scratch_writes_design_files_and_cleans_up() {
+        let files = vec![
+            ProjectFile { path: "p/a.kicad_pro".into(), text: "{}".into() },
+            ProjectFile { path: "p/a.kicad_sch".into(), text: "(kicad_sch)".into() },
+        ];
+        let dir = {
+            let s = Scratch::with_files(&files).unwrap();
+            assert_eq!(std::fs::read_to_string(s.dir().join("p/a.kicad_sch")).unwrap(), "(kicad_sch)");
+            s.dir().to_path_buf()
+        };
+        assert!(!dir.exists(), "temporary folder removed");
+        // One bad path stops everything and leaves nothing behind.
+        let before = std::fs::read_dir(std::env::temp_dir()).unwrap().filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().starts_with(&format!("kivi-cli-{}-", std::process::id()))).count();
+        let bad = vec![ProjectFile { path: "a.kicad_pro".into(), text: "{}".into() }, ProjectFile { path: "../x.kicad_pcb".into(), text: "".into() }];
+        assert!(Scratch::with_files(&bad).is_err());
+        let after = std::fs::read_dir(std::env::temp_dir()).unwrap().filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().starts_with(&format!("kivi-cli-{}-", std::process::id()))).count();
+        assert_eq!(before, after);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_slow_cli_is_stopped_and_a_failing_one_reports() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = temp("cli");
+        let slow = dir.join("slow");
+        std::fs::write(&slow, "#!/bin/sh\nsleep 30\n").unwrap();
+        let fail = dir.join("fail");
+        std::fs::write(&fail, "#!/bin/sh\necho 'Fontconfig warning'\necho 'bad board' >&2\nexit 3\n").unwrap();
+        for f in [&slow, &fail] {
+            std::fs::set_permissions(f, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let err = run_cli(&slow, &[], &dir, std::time::Duration::from_millis(300)).unwrap_err();
+        assert!(err.contains("was stopped"), "{err}");
+        let err = run_cli(&fail, &[], &dir, std::time::Duration::from_secs(5)).unwrap_err();
+        assert!(err.contains("bad board") && !err.contains("Fontconfig"), "{err}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn check_refuses_other_files_and_kinds() {
+        let files = || vec![ProjectFile { path: "a.kicad_sch".into(), text: "".into() }];
+        let run = |kind: &str, target: &str| tauri::async_runtime::block_on(kicad_check("/nonexistent".into(), files(), kind.into(), target.into()));
+        assert!(run("lint", "a.kicad_sch").unwrap_err().contains("Unknown check"));
+        assert!(run("drc", "a.kicad_sch").unwrap_err().contains("not a .kicad_pcb"));
+        assert!(run("erc", "../a.kicad_sch").is_err());
+        assert!(run("erc", "b.kicad_sch").unwrap_err().contains("not a .kicad_sch file of this project"));
+    }
+
+    /// Real kicad-cli on a demo project:
+    /// KIVI_TEST_KICAD=/Applications/KiCad cargo test --lib -- --ignored real_kicad_checks
+    #[test]
+    #[ignore]
+    fn real_kicad_checks() {
+        let kicad = std::env::var("KIVI_TEST_KICAD").expect("KIVI_TEST_KICAD");
+        let demo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/kicad-demos/pic_programmer");
+        let read = |n: &str| ProjectFile { path: n.into(), text: std::fs::read_to_string(demo.join(n)).unwrap() };
+        let files = || vec![read("pic_programmer.kicad_pro"), read("pic_programmer.kicad_sch"), read("pic_programmer.kicad_pcb")];
+        let erc = tauri::async_runtime::block_on(kicad_check(kicad.clone(), files(), "erc".into(), "pic_programmer.kicad_sch".into())).unwrap();
+        assert!(serde_json::from_str::<Value>(&erc).unwrap()["sheets"].is_array());
+        let drc = tauri::async_runtime::block_on(kicad_check(kicad, files(), "drc".into(), "pic_programmer.kicad_pcb".into())).unwrap();
+        assert!(serde_json::from_str::<Value>(&drc).unwrap()["violations"].is_array());
     }
 
     /// The KiCad installed on this machine, if any: `cargo test -- --ignored installed_kicad --nocapture`.

@@ -5,6 +5,7 @@ import { ensureFreshTokens, GitRevSource, isDesktop, invoke, kicadAction, listen
 import { $, toast } from "../app/ui.js";
 import { initHeader } from "./account.js";
 import { localGitApi, mountGitMenu } from "./git.js";
+import { checksApi } from "./checks.js";
 
 // ui.js waits for the credential store before the page modules run, so this module can run before main.js / diff.js
 // have created their page object: wait for it (they announce it with "kivi:page").
@@ -28,6 +29,7 @@ if (isDesktop) {
   if (window.kivi) setUpViewer(); // the viewer (index.html)
   // The diff page compares a local git copy with main (diff.html#local=…) through these.
   window.kiviDiff?.attachLocalGit(localGitApi());
+  window.kiviDiff?.attachChecks(checksApi());
 }
 
 function setUpViewer() {

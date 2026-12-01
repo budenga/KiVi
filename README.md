@@ -100,8 +100,10 @@ instead.
 ![Branch menu of a local copy: New branch, Commit, Push 1 commit and Pull, above the branch list](docs/screenshots/git-branch-menu.png)
 
 **🔗 Works with your KiCad.** Link your KiCad installation and KiVi loads 3D
-models from your library exactly as KiCad does, and **Open in KiCad** opens the
-project in one click.
+models from your library exactly as KiCad does, **Open in KiCad** opens the
+project in one click, and a pull request's visual diff can **run KiCad's ERC and
+DRC** on both versions and list the violations the change adds or fixes
+(a ready-made GitHub Actions workflow does the same in CI).
 
 ![Settings: KiCad 10.0.6 linked, with its 3D model and add-on folders](docs/screenshots/settings-kicad.png)
 
@@ -345,7 +347,8 @@ src-tauri/              Rust app
   src/git.rs            git commands (clone, branch, local changes, commit, push, pull, fetch with prune),
                         GitHub and GitLab remotes (tokens only to their hosts)
   src/git_http.rs       git over HTTPS through reqwest (no OpenSSL)
-  src/kicad.rs          linking KiCad (program, version, path variables), Open in KiCad
+  src/kicad.rs          linking KiCad (program, version, path variables), Open in KiCad,
+                        ERC/DRC through kicad-cli (kicad_check)
   src/update.rs         in-app updates: check the release feed, download, verify, replace, restart
   tauri.conf.json       window, CSP, bundle targets
   capabilities/         which plugin APIs the page may call
@@ -400,6 +403,8 @@ gjs -m tests/secrets.js          # splitting an account between settings and the
 gjs -m tests/accounts.js         # saved accounts: add, switch, remove, one active
 gjs -m tests/generation.js       # a list render never writes after a newer one started
 python3 -m unittest tests/test_update_manifest.py   # the updater's latest.json
+python3 -m unittest tests/test_kivi_checks.py       # the CI checks comment script
+gjs -m tests/checks.js            # ERC/DRC reports and their comparison (also: node tests/checks.js)
 cargo test --manifest-path src-tauri/Cargo.toml --lib   # Rust side: model folders, git (needs dist/web: run tools/build_web.py once)
 
 # Render a file to SVG

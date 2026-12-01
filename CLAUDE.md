@@ -495,6 +495,37 @@ README doesn't: conventions, environment and pitfalls.
   needs a token with *Contents: Read and write* and has only been tested against
   local repositories and mocks. The UI was checked headless with mocked commands.
 
+## ERC/DRC checks
+
+- `kicad.rs` `kicad_check(program, files, kind, target)`: the page hands over the
+  project's design files as text (`{path, text}`, `.kicad_pro/sch/pcb/dru/wks`,
+  `sym-lib-table`, `fp-lib-table` only; `safe_rel` rejects absolute, `..`, `.`,
+  empty, backslash and drive paths), `Scratch` writes them to a fresh temp folder
+  (deleted on drop, also on errors) and `run_cli` runs `kicad-cli sch erc` or
+  `pcb drc --schematic-parity` (`--format json --severity-all`) with
+  `outside_appimage`, a 120 s timeout (killed), output to a log file and
+  token-looking environment variables removed. It returns the report's JSON text.
+  `kicad_export` (fab package) reuses `Scratch`/`run_cli`.
+- `src/checks/model.js` (DOM-free): `parseReport(json, "erc"|"drc")` → violations
+  (`items` with `ref`/`net` read from kicad-cli's item descriptions), `diffChecks`
+  (new / fixed / unchanged: equal type + sheet + item descriptions first, then the
+  same type at the same place within 0.5 mm), `decodeChecksComment` for the CI
+  comment's marker. `tools/kivi_checks.py` repeats the matching; keep both in step
+  (`tests/test_kivi_checks.py` and `tests/checks.js` share `tests/fixtures/checks/`,
+  real kicad-cli 10.0.1 reports of the pic_programmer demo).
+- The diff page (`attachChecks`, `src/desktop/checks.js`; diff.js stays Tauri-free)
+  adds a "<project> — checks" entry per project with changed design files
+  (`fl.checks`, `res.kind === "checks"`, shown in `#rules-view`): Run ERC/DRC reads the
+  project's files on both sides, runs the checks (reports cached in IndexedDB
+  `kivi-checks` by KiCad version, check and a SHA-256 of the files; never
+  failures), lists new/fixed violations and pins the new ones on the After view
+  (`.chk-pin`, magenta, in `toolLayer`). ERC sheets map to files through
+  `loadProject().pages[].sheetPath`; a violation on a file that didn't change
+  can't be shown there. Greyed with the reason when KiCad isn't linked.
+- CI template for hardware repositories: `docs/actions/kivi-checks.yml` (not run by
+  KiVi's CI).
+- Real kicad-cli test: `KIVI_TEST_KICAD=/Applications/KiCad cargo test --lib -- --ignored real_kicad_checks`.
+
 ## Linking KiCad
 
 `src-tauri/src/kicad.rs`: `kicad_inspect` (program or installation folder →
@@ -717,6 +748,8 @@ gjs -m tests/secrets.js                      # account split between settings an
 gjs -m tests/accounts.js                     # saved accounts, one active
 gjs -m tests/generation.js                   # render guard (lists of a previous account never land)
 python3 -m unittest tests/test_update_manifest.py   # the updater's latest.json writer
+python3 -m unittest tests/test_kivi_checks.py       # tools/kivi_checks.py (CI comment), same fixtures as tests/checks.js
+gjs -m tests/checks.js                       # ERC/DRC report parsing and diffChecks on kicad-cli fixtures (also runs under Node)
 cargo test --manifest-path src-tauri/Cargo.toml --lib   # Rust: model folders, git (needs dist/web)
 tests/smoke.sh                               # pages load cleanly, viewer opens pic_programmer (~15 s)
 ```
