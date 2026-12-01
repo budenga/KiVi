@@ -276,8 +276,12 @@ README doesn't: conventions, environment and pitfalls.
   non-secret fields. Tokens still in settings are migrated (removed only
   after stored); no store (probe fails, browser) = tokens stay in settings;
   a failed write puts the account back in settings; an `inKeychain` account
-  missing from the store is signed out. macOS: ad-hoc signed, so after an
-  update macOS may ask once for keychain access (expected, not observed).
+  missing from the store is signed out. macOS: ad-hoc signed; Apple's support
+  pages ("If a Mac app you've already trusted asks for keychain access") say a
+  changed or updated app is asked again (Allow Once / Always Allow / Deny), so
+  expect one prompt per update (the ACL / designated-requirement details and
+  the Data Protection keychain route were not confirmable from Apple's
+  JavaScript-rendered pages; not observed with KiVi after an update).
   Linux needs a running Secret Service; the AppImage must not crash without
   one (the probe fails and the fallback applies).
 - **Sign-in is the only way to give access** (the user's choice, for GitLab
@@ -686,6 +690,7 @@ gjs -m tests/updates.js                      # update check throttle, skip, swit
 gjs -m tests/signin-app.js                   # sign-in app choice, not-found cases
 gjs -m tests/secrets.js                      # account split between settings and the credential store
 gjs -m tests/accounts.js                     # saved accounts, one active
+gjs -m tests/generation.js                   # render guard (lists of a previous account never land)
 python3 -m unittest tests/test_update_manifest.py   # the updater's latest.json writer
 cargo test --manifest-path src-tauri/Cargo.toml --lib   # Rust: model folders, git (needs dist/web)
 tests/smoke.sh                               # pages load cleanly, viewer opens pic_programmer (~15 s)

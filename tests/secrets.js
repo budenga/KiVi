@@ -1,7 +1,7 @@
 // How accounts are split between settings and the OS credential store (gjs, no store).
 //   gjs -m tests/secrets.js
 
-import { joinAccount, needsMigration, splitAccount, tokenFrom, withSecrets, withoutSecrets } from "../src/desktop/secrets-logic.js";
+import { joinAccount, needsMigration, splitAccount, withSecrets, withoutSecrets } from "../src/desktop/secrets-logic.js";
 
 let failures = 0;
 const sorted = (v) => (v && typeof v === "object" ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sorted(v[k])])) : v);
@@ -31,9 +31,6 @@ check("no refresh token round-trips", joinAccount(n.meta, n.secret), noRefresh);
 check("needsMigration: token in settings", needsMigration(full), true);
 check("needsMigration: already in the keychain", needsMigration(meta), false);
 check("needsMigration: nothing", [needsMigration(undefined), needsMigration({})], [false, false]);
-check("tokenFrom: keychain account", tokenFrom(meta, secret), "T");
-check("tokenFrom: keychain account without secret", tokenFrom(meta, undefined), null);
-check("tokenFrom: account in settings", tokenFrom(full, undefined), "T");
 
 // withSecrets / withoutSecrets
 const stored = { schDark: true, accounts: { github: meta } };

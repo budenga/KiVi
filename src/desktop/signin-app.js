@@ -38,8 +38,11 @@ export function pickApp({ custom, built, entered } = {}) {
  * @param {{installed: boolean|null, source: string|null, isPublic: boolean|null}} s
  */
 export function privateStepNeeded({ installed, source, isPublic }) {
-  return installed === false && source === "built" && isPublic === false;
+  return installed === false && isPrivateBuiltin({ source, isPublic });
 }
+
+/** KiVi's built-in app, and GitHub says it's private (so nobody but its owner can install it). */
+export const isPrivateBuiltin = ({ source, isPublic }) => source === "built" && isPublic === false;
 
 /**
  * Why a repository wasn't found, for the message that explains what to do.
@@ -48,7 +51,7 @@ export function privateStepNeeded({ installed, source, isPublic }) {
  */
 export function notFoundCase({ signedIn, login, owner, source, isPublic }) {
   if (!signedIn) return "signed-out";
-  const privateBuiltin = source === "built" && isPublic === false;
+  const privateBuiltin = isPrivateBuiltin({ source, isPublic });
   const shared = !!login && !!owner && owner.toLowerCase() !== login.toLowerCase();
   if (shared) return privateBuiltin ? "shared-private-builtin" : "shared";
   return privateBuiltin ? "own-private-builtin" : "own";
@@ -76,3 +79,24 @@ export function buildCustomApps(rows) {
   }
   return out;
 }
+
+/**
+ * The note under Settings → Sign-in app about an app GitHub says is private (its
+ * public page is a 404): only the account that owns it can install it.
+ * @param {{source: string|null, isPublic: boolean|null}} a
+ * @returns {string}  "" when there's nothing to say (public, unknown, or no app)
+ */
+export function privateAppNote({ source, isPublic }) {
+  if (isPublic !== false) return "";
+  if (source === "built") return "KiVi's built-in app is private: only its owner can give it access to private repositories. Use your own app to reach yours.";
+  if (source === "custom" || source === "entered") return "GitHub says this app is private (or its URL name is wrong): only the account that owns it can install it, so for any other account GitHub shows “page not found”. To use it with other accounts, make it public (Any account) in its settings.";
+  return "";
+}
+
+/**
+ * Warn before the code step when adding an account with an app GitHub says is
+ * private: only its owner can install it, so a different account would meet
+ * "page not found" at the install page.
+ * @param {{adding: boolean, isPublic: boolean|null}} a  `adding`: another account is already signed in
+ */
+export const needsPrivateAppWarning = ({ adding, isPublic }) => adding && isPublic === false;

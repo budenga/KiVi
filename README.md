@@ -394,6 +394,7 @@ gjs -m tests/updates.js          # when an update check is due, which update is 
 gjs -m tests/signin-app.js       # which sign-in app is used, sign-out on a change, not-found messages
 gjs -m tests/secrets.js          # splitting an account between settings and the credential store
 gjs -m tests/accounts.js         # saved accounts: add, switch, remove, one active
+gjs -m tests/generation.js       # a list render never writes after a newer one started
 python3 -m unittest tests/test_update_manifest.py   # the updater's latest.json
 cargo test --manifest-path src-tauri/Cargo.toml --lib   # Rust side: model folders, git (needs dist/web: run tools/build_web.py once)
 

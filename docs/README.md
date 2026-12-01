@@ -385,6 +385,10 @@ show to that account's, and renews its token if it has expired. **Sign out of
   adding a different one, sign in to it on github.com first, or use a private
   window. The sign-in dialog reminds you. Signing in again as an account that
   is already saved updates it instead of adding a duplicate.
+- If your sign-in app is private (Settings says so), adding an account that
+  doesn't own it ends at GitHub's "page not found" install page: before the
+  code step KiVi warns and offers **Choose another app…**. Make the app public
+  (*Any account*) or pick an app owned by that account, then add it.
 - Pushes use the active account (the Push dialog says "as *login*"). Projects
   you added (Remote project…) and local copies are yours, not an
   account's, so they stay whoever is active; one the active account can't see
@@ -408,11 +412,13 @@ account. Settings → Sign-in app also says whether the store is in use.
 - **No credential store** (a Linux session without a keyring daemon, a locked
   or broken store): KiVi keeps working as before, with the tokens in its own
   storage, and Settings says so. A sign-in is never lost because of it.
-- **macOS asks for keychain access after an update:** KiVi is only ad-hoc
-  signed, so macOS may see each new version as a different program and ask once
-  ("KiVi wants to use your confidential information…"). *Always Allow* stops it
-  until the next update. (Expected from how macOS identifies unsigned apps;
-  not yet observed.)
+- **macOS asks for keychain access after an update:** Apple's support pages say
+  an app that was changed or updated after it was granted access is asked
+  again, with *Allow Once*, *Always Allow* or *Deny*. KiVi is only ad-hoc
+  signed, so every new build is a different program to macOS and may ask once
+  after an update; *Always Allow* stops it until the next one. Not observed with
+  KiVi yet (a first run after signing in asked nothing). If you choose *Deny*,
+  KiVi can't read its sign-in and shows you as signed out: sign in again.
 
 ### Your own sign-in app
 
@@ -524,6 +530,7 @@ both Remote project… and Link to remote…
 - **A private repository isn't found** in Remote project… or Link to remote…:
   your app isn't installed on it. Add it under **Repository access**; if
   someone else owns it, see *Repositories shared with you*.
+- **Settings says the app is private** (*installable only by its owner*): GitHub shows "page not found" for its install link to any other account. Make the app public (*Any account*) in its settings, or choose an app owned by that account or its organisation before adding it.
 - **"GitHub doesn't know the Client ID"**: check the *Client ID* (not the App
   ID) in Settings → Sign-in app.
 - **"Enable Device Flow"** error: tick it in the app's settings on github.com.

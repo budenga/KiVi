@@ -4,8 +4,8 @@
 
 import { settings, saveSettings, signedInForge, toast, tokenFor } from "../app/ui.js";
 import { FORGES, forge } from "../forge/index.js";
-import { addAccount, activate, activeOf, appOf, removeAccount, removeActive } from "./accounts-logic.js";
-import { normaliseSlug, notFoundCase, pickApp, privateStepNeeded } from "./signin-app.js";
+import { addAccount, activate, activeOf, appOf, removeActive } from "./accounts-logic.js";
+import { needsPrivateAppWarning, normaliseSlug, notFoundCase, pickApp, privateStepNeeded } from "./signin-app.js";
 
 const T = window.__TAURI__;
 export const isDesktop = !!T;
@@ -303,18 +303,6 @@ export function signOut(f) {
   saveSettings(settings().accounts?.[f.id] ? removeActive(settings()) : settings());
 }
 
-/** Remove one saved or active account. Returns true when that was the active one. */
-export function removeSavedAccount(forgeId, login) {
-  const s = settings();
-  const wasActive = activeOf(s)?.forge === forgeId && (activeOf(s).login ?? "").toLowerCase() === login.toLowerCase();
-  saveSettings(removeAccount(s, forgeId, login));
-  if (wasActive) {
-    clearTimeout(refreshTimers.get(forgeId));
-    clearAccountCaches();
-  }
-  return wasActive;
-}
-
 /**
  * Make a saved account the active one: its token is refreshed if it has
  * expired, using the app it was signed in with. Nothing else uses two
@@ -441,6 +429,11 @@ const signinHtml = (f) => `
         : ""
     }
   </div>
+  <div data-step="privateapp" hidden>
+    <p><strong id="signin-private-name"></strong> is a private ${escapeHtml(f.auth.appName)}, so only the account that owns it can install it.</p>
+    <p class="muted settings-hint">If the account you're adding doesn't own it, ${escapeHtml(f.name)} will show “page not found” at the install step. Either make the app public (<em>Any account</em>) in its settings, or choose an app owned by that account or its organisation in Settings → Sign-in app, then add the account.</p>
+    <p class="muted settings-hint"><button type="button" id="signin-other-app" class="btn small">Choose another app…</button></p>
+  </div>
   <div data-step="code" hidden>
     <p>Enter this code on ${escapeHtml(f.name)}:</p>
     <div class="signin-code mono" id="signin-code"></div>
@@ -544,6 +537,21 @@ export async function signInTo(f) {
   }
 
   try {
+    // Adding an account with an app only its owner can install: say so before the code step.
+    if (signedInForge() && app.slug && f.appIsPublic && needsPrivateAppWarning({ adding: true, isPublic: await f.appIsPublic(app.slug) })) {
+      step("privateapp");
+      dlg.querySelector("#signin-private-name").textContent = app.slug;
+      go.textContent = "Continue anyway";
+      dlg.querySelector("#signin-other-app").onclick = () => {
+        dlg.close();
+        openSettingsAt("signin-app");
+      };
+      const proceed = await new Promise((resolve) => {
+        go.onclick = () => resolve(true);
+        dlg.addEventListener("close", () => resolve(false), { once: true });
+      });
+      if (!proceed || cancelled) return null;
+    }
     const code = await oauth(f.auth.deviceUrl, { client_id: clientId, ...(f.auth.scope && { scope: f.auth.scope }) });
     if (code.error) {
       if (f.auth.unknownClient(code)) {
@@ -579,6 +587,7 @@ export async function signInTo(f) {
         } catch (e) {
           console.warn("couldn't read the account's login:", e); // it's then saved without one: no switching to it later
         }
+        await identifyActive(); // so the account used until now is saved, not dropped for lack of a login
         const acc = { ...account(res, clientId), login: me?.login ?? null, app: { clientId, slug: app.slug, source: app.source } };
         const { settings: next, duplicate } = addAccount(settings(), f.id, acc);
         saveSettings(next);
@@ -601,6 +610,24 @@ export async function signInTo(f) {
 }
 
 /**
+ * An account saved before several were supported has no login on record (account.js fills it in
+ * once the profile loads). Signing in as another account parks the active one under its login, so
+ * look it up now; if its token is rejected the account is dead anyway.
+ */
+async function identifyActive() {
+  const act = activeOf(settings());
+  if (!act || act.login) return;
+  const f = forge(act.forge);
+  try {
+    const me = await f.user(tokenFor(f));
+    const s = settings();
+    if (s.accounts?.[f.id] && !s.accounts[f.id].login) saveSettings({ ...s, accounts: { ...s.accounts, [f.id]: { ...s.accounts[f.id], login: me.login } } });
+  } catch (e) {
+    console.warn("couldn't read the active account's login:", e);
+  }
+}
+
+/**
  * GitHub: if the App isn't installed anywhere the user can see, point them at
  * the install page, or, when it's KiVi's private built-in App (which nobody
  * but its owner can install), explain that and offer their own app.
@@ -617,12 +644,7 @@ async function offerInstall(f, dlg, step, go, token) {
     step("private");
     go.textContent = "Set up my own app…";
     go.onclick = () => {
-      // The page may reload once this dialog is done (sign-in changed the account): the hint outlives that.
-      try {
-        sessionStorage.setItem(OPEN_SETTINGS_HINT, "signin-app");
-      } catch {
-        // no hint: the user opens Settings themselves
-      }
+      hintOpenSettings("signin-app"); // the page may reload once this dialog is done: the hint outlives that
       dlg.close();
     };
     dlg.querySelector("#signin-install-anyway").onclick = () => T.opener.openUrl(url);
@@ -636,6 +658,15 @@ async function offerInstall(f, dlg, step, go, token) {
 
 /** sessionStorage key: Settings section to open once the page has settled (see account.js). */
 export const OPEN_SETTINGS_HINT = "kivi.openSettings";
+
+/** Remember to open Settings at `section` once the page has settled, even across a reload (account.js reads it). */
+export function hintOpenSettings(section) {
+  try {
+    sessionStorage.setItem(OPEN_SETTINGS_HINT, section);
+  } catch {
+    // no hint: the user opens Settings themselves
+  }
+}
 
 /** Ask the header to open Settings, scrolled to a section (account.js owns the dialog). */
 export const openSettingsAt = (section) => window.dispatchEvent(new CustomEvent("kivi:open-settings", { detail: { section } }));
