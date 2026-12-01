@@ -436,3 +436,10 @@ textarea.input { resize: vertical; font-size: 12px; white-space: pre; overflow-x
 /* Issues (hardware change requests): the title above the comments, and its box in the composer. */
 .cm-issue-title { font-weight: 600; font-size: 14px; margin: 2px 0 6px; overflow-wrap: anywhere; }
 .cm-issue-title-input { width: 100%; margin-bottom: 6px; }
+
+/* BOM tab toolbar: the sourcing note and buttons wrap on a narrow window. */
+.bom-wrap > .row.between { flex-wrap: wrap; gap: 8px; }
+.bom-wrap .row.gap { flex-wrap: wrap; }
+.bom-wrap > .row.between > .row:last-child { flex: 1 1 100%; min-width: 0; }
+.bom-sourcing-note { flex: 1 1 100%; font-size: 12px; }
+.bom-bar { margin-bottom: 10px; align-items: center; }

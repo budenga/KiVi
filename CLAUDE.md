@@ -348,6 +348,25 @@ README doesn't: conventions, environment and pitfalls.
   (`addBomEntries`: reads every sheet on both sides, drops the entry when the BOM
   is unchanged). Tests that need no gjs import `tests/compat.js` (gjs file
   helpers on Node's fs when run with `node`).
+- **Sourcing** (BOM lifecycle/stock/prices; the user's design: on demand, keys in
+  the OS store): Rust `sourcing.rs` (`sourcing_lookup(provider, mpns, currency)`,
+  `sourcing_key_status`; providers `lcsc` = jlcsearch, `mouser` = Search API
+  partnumber, `digikey` = Product Information v4 keyword + OAuth client
+  credentials; each provider's host is fixed in `HOSTS`, redirects off, errors are
+  fixed phrases (never a URL or body: Mouser's key is in its URL), "rejected: …"
+  for a refused key, DigiKey token cached in memory) reads keys with
+  `secrets::secret_get_internal` only: `sourcing:mouser` (the key) and
+  `sourcing:digikey` (`{clientId, clientSecret}`) are valid `secret_set` /
+  `secret_delete` names but `secret_get_many` refuses them. JS: `src/sourcing/`
+  (`normalize.js` pure: prices at quantity × boards, `combine` = DigiKey > Mouser >
+  LCSC numbers and the worst lifecycle, `costDelta` per currency, warnings;
+  `lookup.js` cached lookup with injected invoke/cache, successes only, 24 h, key
+  `provider:mpn` and `digikey/<currency>:mpn`; `cache.js` IndexedDB
+  `kivi-sourcing`; `view.js` HTML strings), `src/desktop/sourcing.js` (`sourcingApi`
+  handed to `bom.attachSourcing` / `kiviDiff.sourcing` by desktop.js; Settings →
+  Sourcing: `settings.sourcing {qty, currency, lcsc}`, `sourcingRejected`). Rust tests
+  use hand-written fixtures; `cargo test -- --ignored live_sourcing` is the one
+  live check (env keys, never run in CI, never against more than 3 numbers).
 - `rules-diff.js`: `.kicad_pro` (rules, rule_severities, size presets,
   netclasses: a missing field inherits from Default in KiCad 9+, netclass
   patterns and assignments) and `.kicad_dru` (`#` comments, several top-level
@@ -728,6 +747,7 @@ gjs -m tests/secrets.js                      # account split between settings an
 gjs -m tests/accounts.js                     # saved accounts, one active
 gjs -m tests/generation.js                   # render guard (lists of a previous account never land)
 gjs -m tests/bom.js                          # BOM model on the demos and BOM diff cases (also runs under Node)
+gjs -m tests/sourcing.js                     # sourcing: price breaks, combine, cost delta, cached lookup with a fake invoke (also Node)
 python3 -m unittest tests/test_update_manifest.py   # the updater's latest.json writer
 cargo test --manifest-path src-tauri/Cargo.toml --lib   # Rust: model folders, git (needs dist/web)
 tests/smoke.sh                               # pages load cleanly, viewer opens pic_programmer (~15 s)

@@ -42,10 +42,17 @@ pub(crate) trait Store {
     fn delete(&self, account: &str) -> Result<(), String>;
 }
 
+/// Distributor API keys (BOM sourcing): `sourcing:<provider>`. Written and removed through
+/// `secret_set` / `secret_delete`, read only by Rust (`get_internal`), never handed to the page.
+pub(crate) const SOURCING_ACCOUNTS: &[&str] = &["sourcing:mouser", "sourcing:digikey"];
+
 /// Only `<forge>` or `<forge>:<login>` for a known forge and a plausible login
-/// (GitHub: letters, digits, `-`; GitLab adds `_` and `.`), so nothing else is
-/// ever used as a store key.
+/// (GitHub: letters, digits, `-`; GitLab adds `_` and `.`), or one of
+/// `SOURCING_ACCOUNTS`, so nothing else is ever used as a store key.
 pub(crate) fn check_account(account: &str) -> Result<(), String> {
+    if SOURCING_ACCOUNTS.contains(&account) {
+        return Ok(());
+    }
     let (forge, login) = match account.split_once(':') {
         Some((f, l)) => (f, Some(l)),
         None => (account, None),
@@ -141,6 +148,9 @@ pub(crate) fn status_of(store: &dyn Store, vault: &mut Vault, backend: &str) -> 
 pub(crate) fn get_many(store: &dyn Store, vault: &mut Vault, accounts: &[String]) -> Result<HashMap<String, String>, String> {
     for a in accounts {
         check_account(a)?;
+        if SOURCING_ACCOUNTS.contains(&a.as_str()) {
+            return Err("that item is not readable from the page".into());
+        }
     }
     let mut out = HashMap::new();
     for a in accounts {
@@ -153,6 +163,21 @@ pub(crate) fn get_many(store: &dyn Store, vault: &mut Vault, accounts: &[String]
         }
     }
     Ok(out)
+}
+
+/// One item's value for Rust code that uses it itself (distributor keys): same cache and one read per run as `get_many`.
+pub(crate) fn get_internal(store: &dyn Store, vault: &mut Vault, account: &str) -> Result<Option<String>, String> {
+    check_account(account)?;
+    if !vault.cache.contains_key(account) {
+        let v = store.get(account)?;
+        vault.cache.insert(account.to_string(), v);
+    }
+    Ok(vault.cache.get(account).cloned().flatten())
+}
+
+/// The value of a stored item, for use inside Rust only (never returned to the page).
+pub(crate) fn secret_get_internal(account: &str) -> Result<Option<String>, String> {
+    with_vault(|os, v| get_internal(os, v, account))
 }
 
 /// Write one account's item and nothing else.
@@ -361,6 +386,22 @@ mod tests {
         let mut v = Vault::default();
         let s = status_of(&Broken, &mut v, "broken");
         assert!(!s.available && s.error.as_deref() == Some("no daemon"));
+    }
+
+    #[test]
+    fn distributor_keys_are_stored_but_never_readable_from_the_page() {
+        let m = Mem::default();
+        let mut v = Vault::default();
+        set(&m, &mut v, "sourcing:mouser", "key").unwrap();
+        set(&m, &mut v, "sourcing:digikey", "{}").unwrap();
+        assert!(set(&m, &mut v, "sourcing:other", "x").is_err());
+        assert!(get_many(&m, &mut v, &names(&["sourcing:mouser"])).is_err(), "the page can't ask for a key");
+        assert_eq!(get_internal(&m, &mut v, "sourcing:mouser").unwrap().as_deref(), Some("key"));
+        assert_eq!(get_internal(&m, &mut v, "sourcing:mouser").unwrap().as_deref(), Some("key"));
+        assert_eq!(m.reads.get(), 0, "set filled the cache");
+        delete(&m, &mut v, "sourcing:mouser").unwrap();
+        assert_eq!(get_internal(&m, &mut v, "sourcing:mouser").unwrap(), None);
+        assert!(get_internal(&m, &mut v, "github:../x").is_err());
     }
 
     #[test]
