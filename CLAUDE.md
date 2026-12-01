@@ -214,7 +214,7 @@ README doesn't: conventions, environment and pitfalls.
   login after the device flow (`f.user`), `switchAccount`, `removeSavedAccount`;
   an account whose login can't be read is dropped, not saved, when another
   signs in; legacy accounts get `login`/`app` filled in by account.js
-  `rememberAccount` once the profile loads. Credential-store entries: `<forge>`
+  `rememberAccount` once the profile loads. Keys of the one credential-store item: `<forge>`
   for the active account, `<forge>:<login>` for saved ones (rust names
   validated; `secrets-logic.js` `entries`/`setEntry` treat both). Account menu:
   active account first, `Switch to <login> (<forge>)` items, `Add account…`
@@ -261,27 +261,38 @@ README doesn't: conventions, environment and pitfalls.
   someone else owns. User guide: `docs/README.md` → Your own sign-in app.
   Roadmap (managed config, GHES, SAML, several accounts) is not implemented.
 - **Tokens in the OS credential store** (`src-tauri/src/secrets.rs`, `keyring`
-  3: Keychain / Credential Manager / Secret Service; service
-  `app.kivi.desktop`, one entry per account named `<forge>` or
-  `<forge>:<login>`, JSON `{token, authToken, refreshToken}`; commands
-  `secret_status`, `secret_get_many`, `secret_set`, `secret_delete`, event
-  `secrets-changed` with the account name only; names validated, 16 KB cap,
-  errors never carry the value; the `Store` trait lets `cargo test` use an
-  in-memory store, since the OS stores aren't exercised by tests). JS:
-  `src/app/ui.js` ends with a top-level `await` that opens the store
-  (`src/desktop/secrets.js`, desktop only) before any page code runs, so
-  `settings()` returns accounts with tokens joined in and `saveSettings()`
-  strips them again (`tokenFor` and all callers unchanged; decisions in the
-  pure `secrets-logic.js`). Settings keep `inKeychain: true` plus the
-  non-secret fields. Tokens still in settings are migrated (removed only
-  after stored); no store (probe fails, browser) = tokens stay in settings;
-  a failed write puts the account back in settings; an `inKeychain` account
-  missing from the store is signed out. macOS: ad-hoc signed; Apple's support
-  pages ("If a Mac app you've already trusted asks for keychain access") say a
-  changed or updated app is asked again (Allow Once / Always Allow / Deny), so
-  expect one prompt per update (the ACL / designated-requirement details and
-  the Data Protection keychain route were not confirmable from Apple's
-  JavaScript-rendered pages; not observed with KiVi after an update).
+  3: Keychain / Credential Manager / Secret Service). ONE item holds every
+  account: service `app.kivi.desktop`, name `accounts`, value a JSON map from
+  the account name (`<forge>`, later `<forge>:<login>`; validated, 16 KB per
+  value, 64 KB in all, about 1200 characters on Windows) to the JSON string
+  `{token, authToken, refreshToken}`. Why one item: macOS asks once per item
+  per app signature, so one item = one prompt per update. The map is cached in
+  the process (`VAULT` mutex, shared by all windows): the store is read at most
+  once per run, and `secret_set` / `secret_delete` read-modify-write under the
+  same lock (a failed write rolls the cache back), so page loads never reach
+  the keychain again. Items of earlier versions (one per account, named like
+  the map keys) are read once when the combined item doesn't exist, copied into
+  it and deleted only after that write succeeded (on failure they stay and are
+  deleted after the next successful write). `secret_status` only reads the
+  combined item (no throwaway item). Commands: `secret_status`,
+  `secret_get_many`, `secret_set`, `secret_delete`; event `secrets-changed` with
+  the account name only; errors never carry a value (a parse error says nothing
+  about the item); the `Store` trait lets `cargo test` use an in-memory store
+  that counts reads. JS: `src/app/ui.js` ends with a top-level `await` that
+  opens the store (`src/desktop/secrets.js`, desktop only) before any page code
+  runs, with NO time limit (a limit would give up while the macOS prompt is
+  open and then read again: another prompt; only the first call of a run can be
+  slow), so `settings()` returns accounts with tokens joined in and
+  `saveSettings()` strips them again once stored (`tokenFor` and all callers
+  unchanged; pure `secrets-logic.js`). Settings keep `inKeychain: true` plus the
+  non-secret fields. Tokens still in settings are migrated (removed only after
+  stored); no store (probe fails, browser) = tokens stay in settings; a failed
+  write leaves the token in settings; an `inKeychain` account missing from the
+  store is signed out. macOS: ad-hoc signed, so after each update the user is
+  asked ONCE for the login password and must choose **Always Allow** ("Allow"
+  asks again at the next start); Apple's support pages ("If a Mac app you've
+  already trusted asks for keychain access") say a changed or updated app is
+  asked again; a Developer ID signature would remove it (not available yet).
   Linux needs a running Secret Service; the AppImage must not crash without
   one (the probe fails and the fallback applies).
 - **Sign-in is the only way to give access** (the user's choice, for GitLab
