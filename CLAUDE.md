@@ -337,6 +337,17 @@ README doesn't: conventions, environment and pitfalls.
   from `padSettings` in pcb/model.js; pads with the same change on one line),
   footprint-level overrides, 3D models, graphics per layer (`localFrame`), and
   texts. A flipped footprint only says "moved to bottom".
+- `bom-diff.js`: `diffBom(partsA, partsB, {excludedA, excludedB})` on the parts
+  from `src/bom/model.js` (`projectParts` = the BOM tab's parts, `allParts` also
+  the excluded ones; extraction lives there, DOM-free, shared by the BOM tab, the
+  BOM diff and the fabrication package). Lines are keyed by MPN, else value +
+  footprint (renumbered references stay the same part: "references renumbered";
+  a part that gains or loses an MPN pairs by value + footprint). The diff page adds
+  one synthetic **BOM** file per project (`fl.bom = {pro, name}`, `res.kind ===
+  "bom"`, shown in `#rules-view`/`rules-mode`) after the first view is up
+  (`addBomEntries`: reads every sheet on both sides, drops the entry when the BOM
+  is unchanged). Tests that need no gjs import `tests/compat.js` (gjs file
+  helpers on Node's fs when run with `node`).
 - `rules-diff.js`: `.kicad_pro` (rules, rule_severities, size presets,
   netclasses: a missing field inherits from Default in KiCad 9+, netclass
   patterns and assignments) and `.kicad_dru` (`#` comments, several top-level
@@ -747,6 +758,7 @@ gjs -m tests/signin-app.js                   # sign-in app choice, not-found cas
 gjs -m tests/secrets.js                      # account split between settings and the credential store
 gjs -m tests/accounts.js                     # saved accounts, one active
 gjs -m tests/generation.js                   # render guard (lists of a previous account never land)
+gjs -m tests/bom.js                          # BOM model on the demos and BOM diff cases (also runs under Node)
 python3 -m unittest tests/test_update_manifest.py   # the updater's latest.json writer
 python3 -m unittest tests/test_kivi_checks.py       # tools/kivi_checks.py (CI comment), same fixtures as tests/checks.js
 gjs -m tests/checks.js                       # ERC/DRC report parsing and diffChecks on kicad-cli fixtures (also runs under Node)

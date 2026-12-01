@@ -14,6 +14,8 @@ import { diffPcb } from "../diff/pcb-diff.js";
 import { diffRules } from "../diff/rules-diff.js";
 import { parseReport, diffChecks, countBySeverity } from "../checks/model.js";
 import { filesHash, getReport, putReport } from "../checks/cache.js";
+import { diffBom } from "../diff/bom-diff.js";
+import { allParts } from "../bom/model.js";
 import { BBox, f } from "../geom.js";
 import { dirname } from "../project.js";
 import { SvgView } from "./svgview.js";
@@ -31,7 +33,7 @@ const LAYER_PRESETS = {
 
 const VIEW_SIDE = { before: "base", after: "head", overlay: "head" };
 const TYPE_ORDER = ["symbol", "library symbol", "footprint", "sheet", "net", "label", "routing", "vias", "wire", "bus", "zone", "rule area", "teardrops", "outline", "graphics", "junction", "no-connect", "text", "title block", "board",
-  "constraint", "DRC check", "netclass", "netclass pattern", "net assignment", "size presets", "custom rule", "check"];
+  "constraint", "DRC check", "netclass", "netclass pattern", "net assignment", "size presets", "custom rule", "check", "bom"];
 const COMPARED = (path) => DIFFABLE.test(path ?? "") || RULE_FILES.test(path ?? "");
 
 class DiffApp {
@@ -210,9 +212,12 @@ class DiffApp {
         this.store.open({ forge: spec.forge, owner: spec.owner, repo: spec.repo, number: spec.pr, headSha: cmp.head.sha });
         if (focus) this.review.setFocus(focus);
       } else this.store.close();
+      this.wantBom = / — BOM$/.test(initialFile ?? "") ? initialFile : null;
       const first = cmp.files.find((f) => f.path === initialFile) ?? cmp.files[0];
       await this.showFile(first);
       if (this.checksApi) this.addChecksEntries(cmp).catch((e) => console.warn("checks:", e));
+      // After the first view is up: the BOM changes of each project need all its sheets, so they join the list when ready.
+      this.addBomEntries(cmp).catch((e) => console.warn("BOM diff:", e));
     } catch (e) {
       console.error(e);
       toast(e.message, true);
@@ -390,6 +395,56 @@ class DiffApp {
   }
 
   /**
+   * One "BOM" entry per project whose schematic or board changed, kept only when
+   * its bill of materials differs (like the rules files). The parts come from the
+   * whole project on both sides, so hierarchical sheets that didn't change count.
+   */
+  async addBomEntries(cmp) {
+    const projects = new Map(); // .kicad_pro path → true
+    for (const fl of cmp.files.filter((x) => DIFFABLE.test(x.path) || DIFFABLE.test(x.previous ?? ""))) {
+      const side = fl.status === "removed" ? "base" : "head";
+      const { pro } = await this.projectInfo(side, side === "base" ? fl.previous : fl.path);
+      if (pro) projects.set(pro, true);
+    }
+    const added = [];
+    for (const pro of projects.keys()) {
+      const name = pro.split("/").pop().replace(/\.kicad_pro$/i, "");
+      const fl = { path: `${dirname(pro) ? `${dirname(pro)}/` : ""}${name} — BOM`, previous: null, status: "modified", bom: { pro, name } };
+      fl.previous = fl.path;
+      const res = await this.computeFile(fl).catch((e) => (console.warn(fl.path, e), null));
+      if (res?.diff.changes.length) added.push(fl);
+      else this.cache.delete(fl.path);
+    }
+    if (!added.length || this.cmp !== cmp) return;
+    cmp.files.push(...added);
+    const current = this.file;
+    this.renderFileList();
+    for (const b of document.querySelectorAll("#file-list button")) b.toggleAttribute("aria-current", cmp.files[Number(b.dataset.file)] === current);
+    this.renderFileBadges();
+    // A link or a re-picked side that was on the BOM entry opens it now that it exists.
+    const want = added.find((fl) => fl.path === this.wantBom);
+    if (want) this.showFile(want);
+    for (const fl of cmp.files) {
+      const res = this.cache.get(fl.path);
+      const cnt = $(`#cnt-${cmp.files.indexOf(fl)}`);
+      if (res && cnt) cnt.textContent = String(res.diff.summary.added + res.diff.summary.removed + res.diff.summary.modified);
+    }
+  }
+
+  /** A project's parts on one side: {parts (in the BOM), excluded (references left out)}. */
+  async bomSide(side, pro, cmp = this.cmp) {
+    const ref = cmp[side];
+    if (!ref.sha && !ref.src) return { parts: [], excluded: new Set() };
+    const dir = dirname(pro);
+    const src = ref.src ?? forge(this.spec.forge).source({ owner: ref.owner, repo: ref.repo, ref: ref.sha, sha: ref.sha, path: dir, token: tokenFor(forge(this.spec.forge)) });
+    const entry = findProjects(await src.list()).find((e) => e.pro === pro);
+    if (!entry) return { parts: [], excluded: new Set() };
+    const project = await loadProject(src, entry);
+    const all = allParts(project);
+    return { parts: all.filter((p) => p.inBom), excluded: new Set(all.filter((p) => !p.inBom).map((p) => p.ref)) };
+  }
+
+  /**
    * KiCad rewrites the .kicad_pro on almost every save, so design rule files
    * stay in the list only when their rules changed. One that can't be read stays.
    */
@@ -526,6 +581,16 @@ class DiffApp {
 
   async computeFile(fl) {
     if (this.cache.has(fl.path)) return this.cache.get(fl.path);
+    if (fl.bom) {
+      const cmp = this.cmp;
+      // No catch on the base: a base that can't be read must not read as "every part added".
+      const [a, b] = await Promise.all([this.bomSide("base", fl.bom.pro, cmp), this.bomSide("head", fl.bom.pro, cmp)]);
+      if (this.cmp !== cmp) throw new Error("comparison changed");
+      const res = { kind: "bom", diff: diffBom(a.parts, b.parts, { excludedA: a.excluded, excludedB: b.excluded }), home: new BBox().add(0, 0).add(100, 100), pro: fl.bom.pro };
+      res.diff.changes.sort((x, y) => refCompare(x.refs[0] ?? "", y.refs[0] ?? ""));
+      this.cache.set(fl.path, res);
+      return res;
+    }
     if (fl.checks) {
       const res = { kind: "checks", pro: fl.checks.pro, results: null, error: null, diff: { changes: [], summary: { added: 0, removed: 0, modified: 0 } }, home: new BBox().add(0, 0).add(100, 100) };
       this.cache.set(fl.path, res);
@@ -578,10 +643,11 @@ class DiffApp {
       this.selected = -1;
       for (const b of document.querySelectorAll("#file-list button")) b.toggleAttribute("aria-current", this.cmp.files[Number(b.dataset.file)] === fl);
       $("#layer-preset").hidden = res.kind !== "pcb";
-      const table = res.kind === "rules" || res.kind === "checks";
+      const table = res.kind === "rules" || res.kind === "bom" || res.kind === "checks";
       $("#diff-main").classList.toggle("rules-mode", table);
       $("#rules-view").hidden = !table;
       if (res.kind === "rules") this.renderRules(res);
+      if (res.kind === "bom") this.renderBom(res);
       if (res.kind === "checks") this.renderChecks(res);
       const home = { x0: res.home.x0, y0: res.home.y0, x1: res.home.x1, y1: res.home.y1 };
       const empty = (msg) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${home.x0} ${home.y0} ${home.x1 - home.x0} ${home.y1 - home.y0}"><text x="${(home.x0 + home.x1) / 2}" y="${(home.y0 + home.y1) / 2}" text-anchor="middle" font-size="${(home.x1 - home.x0) / 40}" fill="#6e7681" font-family="sans-serif">${msg}</text></svg>`;
@@ -599,8 +665,8 @@ class DiffApp {
       this.review.refresh();
       // A local copy opens its working files (the folder, with the project of this file), or the compared commit.
       const viewerHash = this.cmp.root
-        ? new URLSearchParams({ folder: this.cmp.root, project: fl.checks?.pro ?? fl.path.replace(/\.kicad_(sch|pcb|dru)$/i, ".kicad_pro"), ...(this.cmp.head.sha && { commit: this.cmp.head.sha }) })
-        : new URLSearchParams({ [forge(this.spec.forge).hashKey]: `${this.cmp.head.owner}/${this.cmp.head.repo}@${this.cmp.head.sha}${dirname(fl.path) ? `:${dirname(fl.path)}` : ""}`, tab: res.kind === "sch" ? "sch" : "pcb", ...(res.kind !== "rules" && res.kind !== "checks" && { file: fl.path }) });
+        ? new URLSearchParams({ folder: this.cmp.root, project: fl.bom?.pro ?? fl.checks?.pro ?? fl.path.replace(/\.kicad_(sch|pcb|dru)$/i, ".kicad_pro"), ...(this.cmp.head.sha && { commit: this.cmp.head.sha }) })
+        : new URLSearchParams({ [forge(this.spec.forge).hashKey]: `${this.cmp.head.owner}/${this.cmp.head.repo}@${this.cmp.head.sha}${dirname(fl.path) ? `:${dirname(fl.path)}` : ""}`, tab: res.kind === "sch" ? "sch" : res.kind === "bom" ? "bom" : "pcb", ...(res.kind !== "rules" && res.kind !== "bom" && res.kind !== "checks" && { file: fl.path }) });
       if (this.spec.pr) viewerHash.set("pr", `${this.spec.owner}/${this.spec.repo}#${this.spec.pr}`);
       $("#open-viewer").href = `index.html#${viewerHash}`;
       this.writeHash();
@@ -629,6 +695,57 @@ class DiffApp {
         `</table>`
       : `<p class="muted">No design rule changes in this file.</p>`;
     for (const tb of document.querySelectorAll("#rules-view tbody[data-i]")) tb.addEventListener("click", () => this.select(Number(tb.dataset.i)));
+  }
+
+  /** A project's BOM changes: one table row per line, with quantities and the references that came and went. */
+  renderBom(res) {
+    const ch = res.diff.changes;
+    const sign = { added: "+", removed: "−", modified: "~" };
+    const refs = (c) => (c.refs ?? []).map((r) => `<a class="ref" data-ref="${escapeHtml(r)}">${escapeHtml(r)}</a>`).join(", ");
+    $("#rules-view").innerHTML = ch.length
+      ? `<table class="rules-table bom-diff"><thead><tr><th>References</th><th>Part</th><th>Qty</th><th>Change</th></tr></thead>` +
+        ch
+          .map((c, i) => {
+            const line = c.after ?? c.before;
+            const part = [line.value, line.mpn, line.footprint].filter(Boolean).map(escapeHtml).join(" · ");
+            const dnp = line.dnpRefs?.length ? ` <span class="tag warn">${line.dnpRefs.length} DNP</span>` : "";
+            const qty = (c.qtyBefore === c.qtyAfter ? String(c.qtyAfter) : `${c.qtyBefore} → ${c.qtyAfter}`) + dnp;
+            const what = c.rows ? c.rows.map(([k, x, y]) => `<div><span class="muted">${escapeHtml(k)}</span> ${x ? `<span class="mono">${escapeHtml(x)}</span>` : ""}${x && y ? " → " : ""}${y ? `<span class="mono">${escapeHtml(y)}</span>` : ""}</div>`).join("") : escapeHtml(c.detail);
+            return `<tbody data-i="${i}"><tr><td><span class="st st-${c.kind}">${sign[c.kind]}</span> ${refs(c)}</td><td>${part}</td><td>${qty}</td><td>${what}</td></tr></tbody>`;
+          })
+          .join("") +
+        `</table><p class="muted">Click a reference to see it in the schematic or board.</p>`
+      : `<p class="muted">No bill of materials changes in this project.</p>`;
+    for (const tb of document.querySelectorAll("#rules-view tbody[data-i]")) tb.addEventListener("click", () => this.select(Number(tb.dataset.i)));
+    for (const a of document.querySelectorAll("#rules-view a.ref")) {
+      a.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this.revealRef(a.dataset.ref).catch((err) => toast(err.message, true));
+      });
+    }
+  }
+
+  /** Show a reference in the schematic or board changes of the same project (computing those files when needed). */
+  async revealRef(ref) {
+    const dir = dirname(this.res.pro);
+    try {
+    for (const fl of this.cmp.files) {
+      const inProject = !dir || fl.path.startsWith(`${dir}/`);
+      if (fl.bom || !DIFFABLE.test(fl.path) || !inProject) continue;
+      const res = await this.computeFile(fl);
+      // A multi-unit symbol is labelled U1A, U1B: the reference plus unit letters.
+      const same = (l) => l === ref || (l.startsWith(ref) && /^[A-Z]{1,2}$/.test(l.slice(ref.length)));
+      const i = res.diff.changes.findIndex((x) => (x.type === "symbol" || x.type === "footprint") && same(x.label));
+      if (i >= 0) {
+        await this.showFile(fl);
+        this.select(i, true);
+        return;
+      }
+    }
+    toast(`${ref} isn't among the changes in the schematic or board`, false);
+    } finally {
+      this.busy(null);
+    }
   }
 
   /** Both versions stacked in one SVG (nested viewports keep coordinates aligned). */
@@ -699,7 +816,7 @@ class DiffApp {
       if (v) this.revealViolation(this.res, v).catch((e) => toast(e.message, true));
       return;
     }
-    if (this.res?.kind === "rules") {
+    if (this.res?.kind === "rules" || this.res?.kind === "bom") {
       for (const tb of document.querySelectorAll("#rules-view tbody[data-i]")) tb.toggleAttribute("aria-current", Number(tb.dataset.i) === i);
       document.querySelector(`#rules-view tbody[data-i="${i}"]`)?.scrollIntoView({ block: "nearest" });
       return;

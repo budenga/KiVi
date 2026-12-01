@@ -316,7 +316,8 @@ src/forge/              code hosts: the forge interface (index.js) and one adapt
                         comparisons, review comments, issues, lists, sign-in
                         details, web links)
 src/sources.js          text before a patch, 3D model path resolution
-src/diff/               semantic schematic, net, board and design rule diffs, comment anchors
+src/diff/               semantic schematic, net, board, design rule and BOM diffs, comment anchors
+src/bom/model.js        the parts of a project and BOM lines (BOM tab, BOM diff; no DOM)
 src/review.js           comment markers and the thread shape (review comments and
                         change requests), the same on every forge
 src/sch/                schematic model, renderer, themes
@@ -402,6 +403,7 @@ gjs -m tests/signin-app.js       # which sign-in app is used, sign-out on a chan
 gjs -m tests/secrets.js          # splitting an account between settings and the credential store
 gjs -m tests/accounts.js         # saved accounts: add, switch, remove, one active
 gjs -m tests/generation.js       # a list render never writes after a newer one started
+gjs -m tests/bom.js              # BOM model on the demos, BOM diff cases (also: node tests/bom.js)
 python3 -m unittest tests/test_update_manifest.py   # the updater's latest.json
 python3 -m unittest tests/test_kivi_checks.py       # the CI checks comment script
 gjs -m tests/checks.js            # ERC/DRC reports and their comparison (also: node tests/checks.js)
