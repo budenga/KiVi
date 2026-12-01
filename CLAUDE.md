@@ -87,6 +87,23 @@ README doesn't: conventions, environment and pitfalls.
   `window.__TAURI__` is missing (`isDesktop`), which is what lets the pages run
   in a plain headless browser for tests.
 
+## Web viewer
+
+`python3 tools/build_web.py --web` → `dist/web-public` (the desktop build,
+`dist/web`, is unchanged and has no CSP `<meta>`: Tauri applies tauri.conf.json's).
+Pages: `index.html`, `diff.html` (no `inbox.html`) and `src/web/start.html` (landing,
+copied to the root; address parsing in `src/web/open.js` through `parseRepoInput`).
+The build puts the desktop CSP (minus the IPC origins, plus `base-uri`,
+`object-src`, `form-action`) in a `<meta>` right after the charset and loads
+`src/web/web.js` (sets `data-web`, read-only banner, start-page redirect when the
+viewer has no hash, replaces "Sign in to …" notes, which can't work in a browser)
+`web.css` (hides `#comment-mode` and `.cm-fab`) and `flag.js` (a classic script that sets `globalThis.__KIVI_WEB__` before the modules: `ui.js` then drops the stored accounts, `ReviewPanel.setMode` refuses). If you change `tauri.conf.json`'s CSP the
+web one follows (tests/test_build_web.py checks it); a new top-level page or folder
+goes in both lists of build_web.py. CI job `web` builds and uploads it; job `pages`
+deploys only when the repository variable `KIVI_PAGES` is `true` (never enabled
+here; the user decides). The web pages are the desktop pages without `window.__TAURI__`
+(`isDesktop` false), as the headless tests already ran them.
+
 ## Desktop parts
 
 - `inbox.html` + `src/desktop/inbox.js`: the home window, with three views
@@ -864,6 +881,8 @@ gjs -m tests/sourcing.js                     # sourcing: price breaks, combine, 
 gjs -m tests/checklist.js                    # review checklists (also runs under Node via tests/compat.js)
 gjs -m tests/history.js                      # part and net history (also runs under Node via tests/compat.js)
 gjs -m tests/search.js                       # part search (also runs under Node, via tests/compat.js)
+gjs -m tests/web.js                          # the web viewer's address box (also runs under Node)
+python3 -m unittest tests/test_build_web.py  # the web build: files, CSP vs tauri.conf.json, noopener, no tokens
 python3 -m unittest tests/test_update_manifest.py   # the updater's latest.json writer
 python3 -m unittest tests/test_kivi_checks.py       # tools/kivi_checks.py (CI comment), same fixtures as tests/checks.js
 gjs -m tests/checks.js                       # ERC/DRC report parsing and diffChecks on kicad-cli fixtures (also runs under Node)

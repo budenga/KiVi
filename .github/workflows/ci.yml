@@ -84,6 +84,8 @@ jobs:
           gjs -m tests/checklist.js
           gjs -m tests/history.js
           gjs -m tests/search.js
+          gjs -m tests/web.js
+          python3 -m unittest tests/test_build_web.py
 
       - name: Parse and render all KiCad demos
         run: gjs -m tests/run.js
@@ -123,6 +125,53 @@ jobs:
       # cargo metadata, so it runs here, before merging, not in the build).
       - name: Check THIRD-PARTY-NOTICES.md is up to date
         run: python3 tools/notices.py --check
+
+  # The read-only web viewer (tools/build_web.py --web): built on every change so
+  # it can't rot, kept as an artifact. Nothing is published by this job.
+  web:
+    name: Web viewer build
+    needs: [test]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build dist/web-public
+        run: python3 tools/build_web.py --web
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kivi-web-public
+          path: dist/web-public
+          if-no-files-found: error
+
+  # Publishing the web viewer on GitHub Pages is the repository owner's choice:
+  # this job only runs when the repository variable KIVI_PAGES is "true" (and
+  # Pages is set to "GitHub Actions" in the repository's settings). Off by default.
+  pages:
+    name: Deploy web viewer (GitHub Pages)
+    needs: [web, test]
+    if: vars.KIVI_PAGES == 'true' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: kivi-web-public
+          path: site
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+      - id: deploy
+        uses: actions/deploy-pages@v4
 
   # Only for releases and manual runs, like the Windows build: the tests above
   # cover the code on every change, and a release build takes 10-20 minutes.

@@ -41,6 +41,12 @@ export const loadAccountSecret = async (name) => (vault?.available ? vault.load(
 
 /** Settings as stored (accounts without the tokens kept in the credential store). */
 function rawSettings() {
+  const s = readSettings();
+  // The read-only web build never signs in and must never use a token another KiVi
+  // left in this origin's storage (a shared host, a development server).
+  return globalThis.__KIVI_WEB__ ? { ...s, accounts: {} } : s;
+}
+function readSettings() {
   if (memory) return memory;
   try {
     return migrate(JSON.parse(localStorage.getItem(KEY) ?? "{}"));
