@@ -18,6 +18,8 @@ import { diffFab, summariseOutputs, outlineSize } from "../fab/diff.js";
 import { boardOutline } from "../pcb/outline.js";
 import { diffBom } from "../diff/bom-diff.js";
 import { allParts } from "../bom/model.js";
+import { costDelta, lineMpn, mpnKey, partWarnings } from "../sourcing/normalize.js";
+import { costHtml, errorsText, lifecycleHtml, priceHtml, stockHtml } from "../sourcing/view.js";
 import { BBox, f } from "../geom.js";
 import { dirname } from "../project.js";
 import { SvgView } from "./svgview.js";
@@ -794,8 +796,14 @@ class DiffApp {
     const ch = res.diff.changes;
     const sign = { added: "+", removed: "−", modified: "~" };
     const refs = (c) => (c.refs ?? []).map((r) => `<a class="ref" data-ref="${escapeHtml(r)}">${escapeHtml(r)}</a>`).join(", ");
+    const sc = res.sourcing; // distributor data, after "Check sourcing"
+    const infoOf = (line) => (line && lineMpn(line) ? sc?.info.get(mpnKey(lineMpn(line))) : null);
+    const bar = this.sourcing
+      ? `<div class="bom-bar row gap"><button class="btn" id="bom-diff-sourcing">${sc ? "Refresh prices" : "Check sourcing"}</button><span class="muted" id="bom-diff-sourcing-note" aria-live="polite">${sc ? escapeHtml(this.sourcingSummary(res)) : ""}</span></div>${sc ? `<p id="bom-diff-cost">${costHtml(costDelta(ch, (m) => sc.info.get(mpnKey(m)) ?? null, sc.config.qty), sc.config.qty)}</p>` : ""}`
+      : "";
     $("#rules-view").innerHTML = ch.length
-      ? `<table class="rules-table bom-diff"><thead><tr><th>References</th><th>Part</th><th>Qty</th><th>Change</th></tr></thead>` +
+      ? bar +
+        `<table class="rules-table bom-diff"><thead><tr><th>References</th><th>Part</th><th>Qty</th><th>Change</th>${sc ? "<th>Lifecycle</th><th>Stock</th><th>Unit price</th><th>Warnings</th>" : ""}</tr></thead>` +
         ch
           .map((c, i) => {
             const line = c.after ?? c.before;
@@ -803,17 +811,53 @@ class DiffApp {
             const dnp = line.dnpRefs?.length ? ` <span class="tag warn">${line.dnpRefs.length} DNP</span>` : "";
             const qty = (c.qtyBefore === c.qtyAfter ? String(c.qtyAfter) : `${c.qtyBefore} → ${c.qtyAfter}`) + dnp;
             const what = c.rows ? c.rows.map(([k, x, y]) => `<div><span class="muted">${escapeHtml(k)}</span> ${x ? `<span class="mono">${escapeHtml(x)}</span>` : ""}${x && y ? " → " : ""}${y ? `<span class="mono">${escapeHtml(y)}</span>` : ""}</div>`).join("") : escapeHtml(c.detail);
-            return `<tbody data-i="${i}"><tr><td><span class="st st-${c.kind}">${sign[c.kind]}</span> ${refs(c)}</td><td>${part}</td><td>${qty}</td><td>${what}</td></tr></tbody>`;
+            let src = "";
+            if (sc) {
+              const info = infoOf(c.after ?? c.before);
+              const needed = (c.after ? c.qtyAfter : c.qtyBefore) * sc.config.qty;
+              // Warnings matter for what will be on the board: added lines and the after side of changed ones.
+              const warn = c.kind === "removed" ? [] : partWarnings(info, needed);
+              src = `<td>${lifecycleHtml(info)}</td><td>${stockHtml(info, needed)}</td><td>${priceHtml(info, needed)}</td><td>${warn.length ? `<span class="tag warn">${escapeHtml(warn.join("; "))}</span>` : ""}</td>`;
+            }
+            return `<tbody data-i="${i}"><tr><td><span class="st st-${c.kind}">${sign[c.kind]}</span> ${refs(c)}</td><td>${part}</td><td>${qty}</td><td>${what}</td>${src}</tr></tbody>`;
           })
           .join("") +
         `</table><p class="muted">Click a reference to see it in the schematic or board.</p>`
       : `<p class="muted">No bill of materials changes in this project.</p>`;
+    $("#bom-diff-sourcing")?.addEventListener("click", () => this.checkBomSourcing(res, !!res.sourcing));
     for (const tb of document.querySelectorAll("#rules-view tbody[data-i]")) tb.addEventListener("click", () => this.select(Number(tb.dataset.i)));
     for (const a of document.querySelectorAll("#rules-view a.ref")) {
       a.addEventListener("click", (e) => {
         e.stopPropagation();
         this.revealRef(a.dataset.ref).catch((err) => toast(err.message, true));
       });
+    }
+  }
+
+  sourcingSummary(res) {
+    const sc = res.sourcing;
+    const problems = errorsText(sc.errors);
+    return sc.providers.length ? `${sc.info.size} of ${sc.requested} part numbers found.${problems ? ` ${problems}` : ""}` : "No distributor to ask: add a key or switch LCSC on in Settings → Sourcing.";
+  }
+
+  /** Look up the part numbers of the changed lines (both sides) and show lifecycle, stock, prices and the cost change. */
+  async checkBomSourcing(res, refresh) {
+    const note = $("#bom-diff-sourcing-note");
+    const button = $("#bom-diff-sourcing");
+    button.disabled = true;
+    note.textContent = "Checking…";
+    try {
+      const mpns = res.diff.changes.flatMap((c) => [lineMpn(c.before), lineMpn(c.after)]).filter(Boolean);
+      if (!mpns.length) {
+        note.textContent = "None of the changed lines has a manufacturer part number to look up.";
+        return;
+      }
+      const r = await this.sourcing.check(mpns, { refresh, onProgress: (d, t) => (note.textContent = `Checking… ${d}/${t}`) });
+      res.sourcing = { info: r.info, errors: r.errors, providers: r.providers, config: r.config, requested: new Set(mpns.map(mpnKey)).size };
+      if (this.res === res) this.renderBom(res);
+    } catch (e) {
+      note.textContent = `Couldn't check sourcing: ${e.message ?? e}`;
+      button.disabled = false;
     }
   }
 

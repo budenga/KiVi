@@ -7,6 +7,7 @@ import { initHeader } from "./account.js";
 import { localGitApi, mountGitMenu } from "./git.js";
 import { checksApi } from "./checks.js";
 import { exportFabPackage, fabAction } from "./fab.js";
+import { sourcingApi } from "./sourcing.js";
 
 // ui.js waits for the credential store before the page modules run, so this module can run before main.js / diff.js
 // have created their page object: wait for it (they announce it with "kivi:page").
@@ -26,6 +27,11 @@ if (isDesktop) {
   const header = initHeader();
   header.renderAccount();
   tokens.then(() => header.renderAccount()); // an account signed out at load (its app changed) leaves the menu too
+
+  // BOM tab and BOM diff: distributor lookups (nothing is requested until the user asks).
+  const sourcing = sourcingApi();
+  window.kivi?.bom.attachSourcing(sourcing);
+  if (window.kiviDiff) window.kiviDiff.sourcing = sourcing;
 
   if (window.kivi) setUpViewer(); // the viewer (index.html)
   // The diff page compares a local git copy with main (diff.html#local=…) through these.

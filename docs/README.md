@@ -190,6 +190,54 @@ changed board size.
 `docs/actions/kivi-release.yml` is a workflow for a hardware repository that attaches
 the same packages (without the BOM) to the GitHub release when a `v*` tag is pushed.
 Try it on a test tag of one of your own repositories first.
+## Sourcing: lifecycle, stock and prices
+
+The desktop app can look up the manufacturer part numbers of a BOM (an `MPN` or
+`Manufacturer_Part_Number` field on the symbols) at distributors. Nothing is
+requested until you press **Check sourcing**, in the BOM tab (a lifecycle tag,
+stock, unit price for your quantity and a link per line) or in a project's **BOM**
+entry in the visual diff (the same for the changed lines, a warning on parts that
+are not active or whose stock can't cover the boards, and the **cost change per
+board**: added lines minus removed ones, each at its own price break; lines
+without an MPN or without a price are counted and listed, never guessed).
+**Refresh prices** asks again instead of using the cache.
+
+Set it up in **Settings → Sourcing**:
+
+| Provider | What you need | Where |
+|---|---|---|
+| **LCSC** | nothing: the free community API *jlcsearch* (on by default; switch it off in Settings). Stock and price are JLCPCB's assembly stock and price; it has no lifecycle | |
+| **Mouser** | a Search API key | Mouser account → My Mouser → APIs → Search API (new keys can take a while to be approved) |
+| **DigiKey** | a Client ID and Client Secret of an app with the Product Information API v4, OAuth client credentials | developer.digikey.com → My Apps |
+
+- **Set key…** saves straight to the system credential store (the keys are never
+  put in settings and the page can't read them back: only KiVi's own lookups use
+  them, from the Rust side); **Remove** deletes the item. A key a provider
+  refused shows as *rejected* until you set it again.
+- **Boards** is how many boards the prices are for (the price break of quantity
+  per board × boards); **Currency** is asked of DigiKey (Mouser answers in your
+  account's currency, LCSC in US dollars; amounts in different currencies are
+  never added together).
+- What is sent: **part numbers only**, to `api.mouser.com`, `api.digikey.com` and
+  `jlcsearch.tscircuit.com`, never anything else about the project. Several
+  providers are asked at once; DigiKey's numbers show first, then Mouser's, then
+  LCSC's, and the lifecycle shown is the worst any of them reports.
+- Answers are kept for 24 hours (IndexedDB `kivi-sourcing`; failures and unknown
+  parts are not kept). KiVi spaces its requests out (Mouser: ten numbers per call,
+  2.2 s apart; DigiKey: one number per call, 0.6 s apart; jlcsearch 0.5 s). Providers
+  have their own quotas (DigiKey and Mouser answer "too many requests" when one is
+  used up: wait and try again). When a provider stops part-way, what it had already
+  answered is shown with a note ("partial: …") and only that is kept.
+- Limits of the data: **LCSC (jlcsearch) matches ordinary passives' part numbers
+  poorly** (a resistor's or capacitor's manufacturer number often comes back
+  "not found"), and a part it hasn't checked has no stock figure (shown as "—",
+  never as out of stock). **DigiKey's keyword search data can be up to 24 hours
+  old**, so stock and prices are not live; check the distributor before ordering.
+- Lifecycle: *Active*, *Not for new designs*, *End of life* (last-time-buy,
+  discontinued), *Obsolete*, *Unknown* (jlcsearch, or a status KiVi doesn't
+  recognise). Mouser lists what it sells: a part without a status counts as active.
+- Not done: a part's DNP state doesn't change the cost, and no distributor besides
+  these three (no Octopart/Nexar).
 
 ## Pull requests
 

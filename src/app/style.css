@@ -452,3 +452,9 @@ textarea.input { resize: vertical; font-size: 12px; white-space: pre; overflow-x
 .svgview .chk-pin circle { fill: none; stroke: #db61a2; stroke-width: 2px; vector-effect: non-scaling-stroke; pointer-events: none; }
 .svgview .chk-pin circle.dot { fill: #db61a2; stroke: none; }
 .svgview .chk-pin.sel circle { stroke-width: 4px; }
+/* BOM tab toolbar: the sourcing note and buttons wrap on a narrow window. */
+.bom-wrap > .row.between { flex-wrap: wrap; gap: 8px; }
+.bom-wrap .row.gap { flex-wrap: wrap; }
+.bom-wrap > .row.between > .row:last-child { flex: 1 1 100%; min-width: 0; }
+.bom-sourcing-note { flex: 1 1 100%; font-size: 12px; }
+.bom-bar { margin-bottom: 10px; align-items: center; }

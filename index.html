@@ -131,7 +131,12 @@
           <input id="bom-filter" class="input" placeholder="value, reference, footprint…">
           <label class="check"><input type="checkbox" id="bom-group" checked> Group identical parts</label>
         </div>
-        <button id="bom-csv" class="btn">Download CSV</button>
+        <div class="row gap">
+          <span id="bom-sourcing-note" class="muted bom-sourcing-note" aria-live="polite"></span>
+          <button id="bom-sourcing" class="btn" hidden title="Look the part numbers up at the distributors you set up in Settings → Sourcing">Check sourcing</button>
+          <button id="bom-sourcing-refresh" class="btn" hidden>Refresh prices</button>
+          <button id="bom-csv" class="btn">Download CSV</button>
+        </div>
       </div>
       <div class="table-scroll"><table id="bom-table" class="bom"></table></div>
     </div>

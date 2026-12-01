@@ -7,6 +7,7 @@ mod git_http;
 mod kicad;
 mod picker;
 mod secrets;
+mod sourcing;
 mod update;
 
 use std::path::{Path, PathBuf};
@@ -280,6 +281,8 @@ pub fn run() {
             secrets::secret_get_many,
             secrets::secret_set,
             secrets::secret_delete,
+            sourcing::sourcing_lookup,
+            sourcing::sourcing_key_status,
             picker::pick_folder,
             open_folder,
             list_folder,

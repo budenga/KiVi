@@ -17,6 +17,7 @@ import { $, escapeHtml, keychainProblem, settings, saveSettings, signedInForge, 
 import { parseModelSource } from "../sources.js";
 import { FORGES, forge } from "../forge/index.js";
 import { listAccounts } from "./accounts-logic.js";
+import { SOURCING_SETTINGS_HTML, bindSourcingSettings } from "./sourcing.js";
 import { buildCustomApps, clientIdLooksOdd, normaliseSlug, privateAppNote } from "./signin-app.js";
 import { ICONS } from "./icons.js";
 import { checkNow, initUpdates, openUpdateDialog, updateState } from "./updates.js";
@@ -71,6 +72,7 @@ const SETTINGS_HTML = `
     ).join("")}
     <p class="muted settings-hint" id="set-keychain-note" aria-live="polite"></p>
   </div>
+  ${SOURCING_SETTINGS_HTML}
   <label class="check"><input type="checkbox" id="set-check-updates"> Check for updates</label>
   <div class="row between gap">
     <p class="muted settings-hint" id="set-update-status"></p>
@@ -194,6 +196,7 @@ export function initHeader({ homeLinks = true, onAccountChange = () => location.
     }
   });
 
+  const sourcing = bindSourcingSettings();
   $("#set-cancel").addEventListener("click", () => dlg.close("cancel")); // Save is the form's default button: Enter in a field saves
   // Settings → Sign-in app: the user's own app per forge (settings.customApps).
   const ownBox = (f) => $(`#set-own-app-${f.id}`);
@@ -279,7 +282,7 @@ export function initHeader({ homeLinks = true, onAccountChange = () => location.
       const id = customApps[f.id]?.clientId;
       if (id && id !== settings().customApps?.[f.id]?.clientId && clientIdLooksOdd(f.id, id)) toast(`That doesn't look like a ${f.name} ${f.auth.idLabel}: saved anyway, check it if sign-in fails`, true);
     }
-    saveSettings({ ...rest, ...(linked && { kicad: linked }), customApps, schDark: $("#set-sch-dark").checked, modelSources: sources, loadModels: $("#set-load-models").checked, checkUpdates: $("#set-check-updates").checked });
+    saveSettings({ ...rest, ...(linked && { kicad: linked }), customApps, sourcing: sourcing.read(), schDark: $("#set-sch-dark").checked, modelSources: sources, loadModels: $("#set-load-models").checked, checkUpdates: $("#set-check-updates").checked });
     window.dispatchEvent(new Event("kivi:settings"));
   });
 
@@ -325,6 +328,7 @@ export function initHeader({ homeLinks = true, onAccountChange = () => location.
     $("#set-model-sources").value = (s.modelSources ?? [s.modelBase ?? DEFAULT_MODEL_BASE]).join("\n");
     $("#set-load-models").checked = s.loadModels !== false;
     showUpdates(s);
+    sourcing.show(s).catch((e) => toast(`Couldn't read the sourcing keys: ${e.message ?? e}`, true));
     showApps().catch((e) => toast(`Couldn't read the sign-in app: ${e.message ?? e}`, true));
     kicad = s.kicad ?? null;
     kicadBox.value = kicad?.program ?? "";

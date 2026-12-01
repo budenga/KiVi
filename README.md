@@ -322,6 +322,7 @@ src/sources.js          text before a patch, 3D model path resolution
 src/fab/                fabrication outputs: diff (drill, positions, layers, outline), package names
 src/diff/               semantic schematic, net, board, design rule and BOM diffs, comment anchors
 src/bom/model.js        the parts of a project and BOM lines (BOM tab, BOM diff; no DOM)
+src/sourcing/           distributor data for the BOM: choosing, prices, cached lookup (no DOM)
 src/review.js           comment markers and the thread shape (review comments and
                         change requests), the same on every forge
 src/sch/                schematic model, renderer, themes
@@ -348,6 +349,7 @@ src/desktop/
 src-tauri/              Rust app
   src/lib.rs            commands: open_folder, list_folder, read_file, startup_folder,
                         model folders, forge_build_config, oauth_post (sign-in)
+  src/sourcing.rs       BOM sourcing: LCSC (jlcsearch), Mouser and DigiKey lookups, keys read here only
   src/picker.rs         the folder chooser through the desktop portal (Linux)
   src/git.rs            git commands (clone, branch, local changes, commit, push, pull, fetch with prune),
                         GitHub and GitLab remotes (tokens only to their hosts)
@@ -408,6 +410,7 @@ gjs -m tests/secrets.js          # splitting an account between settings and the
 gjs -m tests/accounts.js         # saved accounts: add, switch, remove, one active
 gjs -m tests/generation.js       # a list render never writes after a newer one started
 gjs -m tests/bom.js              # BOM model on the demos, BOM diff cases (also: node tests/bom.js)
+gjs -m tests/sourcing.js         # distributor data: prices at a quantity, combining providers, cost delta, cached lookup
 python3 -m unittest tests/test_update_manifest.py   # the updater's latest.json
 python3 -m unittest tests/test_kivi_checks.py       # the CI checks comment script
 gjs -m tests/checks.js            # ERC/DRC reports and their comparison (also: node tests/checks.js)
