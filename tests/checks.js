@@ -26,7 +26,12 @@ check(itemRef("Pad 2 [/GND] of U12 on top_layer") === "U12" && itemNet("Pad 2 [/
 check(itemRef("Track [GND] on F.Cu, length 3 mm") === null, "no part in a track description");
 const c = countBySeverity(ev);
 check(c.error + c.warning + c.exclusion === ev.length, `severity counts ${JSON.stringify(c)}`);
-check(parseReport("{}", "erc").length === 0 && parseReport({}, "drc").length === 0, "empty reports");
+check(parseReport({ sheets: [] }, "erc").length === 0 && parseReport({ violations: [] }, "drc").length === 0, "empty reports");
+for (const bad of ["{}", "[]", '{"sheets":{}}']) {
+  let threw = false;
+  try { parseReport(bad, "erc"); } catch { threw = true; }
+  check(threw, `an unexpected report shape is an error, not a clean board (${bad})`);
+}
 
 // identical → nothing new, nothing fixed
 let d = diffChecks(ev, ev);
@@ -56,6 +61,21 @@ check(d.summary.added === 1 && d.summary.fixed === 1, "moved far = fixed + new")
 const two = [base[0], { ...base[0] }];
 d = diffChecks(two, [base[0]]);
 check(d.summary.fixed === 1 && d.summary.unchanged === 1 && d.summary.added === 0, "duplicates pair one by one");
+
+// severity changes: an exclusion removed is new; an exclusion added is fixed, not new
+{
+  const mk = (severity, over = {}) => ({ kind: "drc", severity, type: "clearance", description: "d", sheet: null, group: "violations", items: [{ description: "Track", ref: null, net: null, x: 1, y: 2 }], ...over });
+  let r = diffChecks([mk("exclusion")], [mk("error")]);
+  check(r.summary.added === 1 && r.summary.fixed === 0, "an exclusion that was removed is a new violation");
+  r = diffChecks([mk("error")], [mk("exclusion")]);
+  check(r.summary.added === 0 && r.summary.fixed === 1, "an exclusion that was added is a fixed violation");
+  r = diffChecks([mk("error", { items: [], description: "one" })], [mk("error", { items: [], description: "two" })]);
+  check(r.summary.added === 1 && r.summary.fixed === 1, "violations without items aren't vacuously equal");
+  const many = Array.from({ length: 3000 }, (_, i) => mk("error", { description: `d${i}`, items: [{ description: `T${i}`, ref: null, net: null, x: i, y: 0 }] }));
+  const t0 = Date.now();
+  r = diffChecks(many, many.map((v) => ({ ...v, items: v.items.map((it) => ({ ...it, description: it.description + "x" })) })));
+  check(r.summary.unchanged === 3000 && Date.now() - t0 < 3000, `3000 reworded violations pair quickly (${Date.now() - t0} ms)`);
+}
 
 // DRC groups are not mixed up
 const dh = JSON.parse(JSON.stringify(dv));

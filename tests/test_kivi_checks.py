@@ -28,8 +28,11 @@ class Parse(unittest.TestCase):
         self.assertEqual(kc.item_net("Pad 2 [/GND] of U12"), "/GND")
 
     def test_empty(self):
-        self.assertEqual(kc.parse_report({}, "erc"), [])
-        self.assertEqual(kc.parse_report({}, "drc"), [])
+        self.assertEqual(kc.parse_report({"sheets": []}, "erc"), [])
+        self.assertEqual(kc.parse_report({"violations": []}, "drc"), [])
+        for bad in ({}, [], {"sheets": {}}):
+            with self.assertRaises(ValueError):
+                kc.parse_report(bad, "erc")
 
 
 class Diff(unittest.TestCase):
@@ -62,6 +65,39 @@ class Diff(unittest.TestCase):
             i["description"] = "other " + i["description"]
         d = kc.diff_checks(self.base, far)
         self.assertEqual((len(d["added"]), len(d["fixed"])), (1, 1))
+
+
+class Review(unittest.TestCase):
+    def v(self, severity="error", items=None, description="d"):
+        return {"kind": "drc", "severity": severity, "type": "clearance", "description": description, "sheet": None, "group": "violations",
+                "items": items if items is not None else [{"description": "Track", "ref": None, "net": None, "x": 1.0, "y": 2.0}]}
+
+    def test_a_removed_exclusion_is_a_new_violation(self):
+        r = kc.diff_checks([self.v("exclusion")], [self.v("error")])
+        self.assertEqual((len(r["added"]), len(r["fixed"])), (1, 0))
+
+    def test_an_added_exclusion_is_a_fixed_one_and_not_a_new_one(self):
+        r = kc.diff_checks([self.v("error")], [self.v("exclusion")])
+        self.assertEqual((len(r["added"]), len(r["fixed"])), (0, 1))
+
+    def test_violations_without_items_are_not_vacuously_equal(self):
+        r = kc.diff_checks([self.v(items=[], description="one")], [self.v(items=[], description="two")])
+        self.assertEqual((len(r["added"]), len(r["fixed"])), (1, 1))
+
+    def test_text_from_a_design_cannot_mention_or_link(self):
+        t = kc.md("ping @team about #12 at https://x.example")
+        self.assertNotIn("@team", t)
+        self.assertNotIn("#12", t)
+        self.assertNotIn("://", t)
+
+    def test_project_name_cannot_end_the_html_comment(self):
+        self.assertNotIn("-->", kc.comment_id("a-->b").replace("-->", "", 1))
+        self.assertEqual(kc.comment_id("a-->b").count("-->"), 1)
+
+    def test_failed_comment_starts_with_the_marker(self):
+        t = kc.failed("kicad-cli crashed on the base", "p")
+        self.assertTrue(t.startswith(kc.comment_id("p")))
+        self.assertIn("could not be compared", t)
 
 
 class Comment(unittest.TestCase):
