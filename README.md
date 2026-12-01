@@ -103,7 +103,10 @@ instead.
 models from your library exactly as KiCad does, **Open in KiCad** opens the
 project in one click, and a pull request's visual diff can **run KiCad's ERC and
 DRC** on both versions and list the violations the change adds or fixes
-(a ready-made GitHub Actions workflow does the same in CI).
+(a ready-made GitHub Actions workflow does the same in CI). **Fab package…**
+in the viewer makes one zip with Gerbers, drill, positions, the BOM and the
+schematic PDF from KiCad's own exports, and the diff can compare what the fab
+would receive from the two versions.
 
 ![Settings: KiCad 10.0.6 linked, with its 3D model and add-on folders](docs/screenshots/settings-kicad.png)
 
@@ -316,6 +319,7 @@ src/forge/              code hosts: the forge interface (index.js) and one adapt
                         comparisons, review comments, issues, lists, sign-in
                         details, web links)
 src/sources.js          text before a patch, 3D model path resolution
+src/fab/                fabrication outputs: diff (drill, positions, layers, outline), package names
 src/diff/               semantic schematic, net, board, design rule and BOM diffs, comment anchors
 src/bom/model.js        the parts of a project and BOM lines (BOM tab, BOM diff; no DOM)
 src/review.js           comment markers and the thread shape (review comments and
@@ -407,6 +411,7 @@ gjs -m tests/bom.js              # BOM model on the demos, BOM diff cases (also:
 python3 -m unittest tests/test_update_manifest.py   # the updater's latest.json
 python3 -m unittest tests/test_kivi_checks.py       # the CI checks comment script
 gjs -m tests/checks.js            # ERC/DRC reports and their comparison (also: node tests/checks.js)
+gjs -m tests/fab.js               # fab outputs diff (drill, positions, layers, outline) and package naming
 cargo test --manifest-path src-tauri/Cargo.toml --lib   # Rust side: model folders, git (needs dist/web: run tools/build_web.py once)
 
 # Render a file to SVG

@@ -14,6 +14,8 @@ import { diffPcb } from "../diff/pcb-diff.js";
 import { diffRules } from "../diff/rules-diff.js";
 import { parseReport, diffChecks, countBySeverity } from "../checks/model.js";
 import { filesHash, getReport, putReport } from "../checks/cache.js";
+import { diffFab, summariseOutputs, outlineSize } from "../fab/diff.js";
+import { boardOutline } from "../pcb/outline.js";
 import { diffBom } from "../diff/bom-diff.js";
 import { allParts } from "../bom/model.js";
 import { BBox, f } from "../geom.js";
@@ -33,7 +35,7 @@ const LAYER_PRESETS = {
 
 const VIEW_SIDE = { before: "base", after: "head", overlay: "head" };
 const TYPE_ORDER = ["symbol", "library symbol", "footprint", "sheet", "net", "label", "routing", "vias", "wire", "bus", "zone", "rule area", "teardrops", "outline", "graphics", "junction", "no-connect", "text", "title block", "board",
-  "constraint", "DRC check", "netclass", "netclass pattern", "net assignment", "size presets", "custom rule", "check", "bom"];
+  "constraint", "DRC check", "netclass", "netclass pattern", "net assignment", "size presets", "custom rule", "check", "fab", "bom"];
 const COMPARED = (path) => DIFFABLE.test(path ?? "") || RULE_FILES.test(path ?? "");
 
 class DiffApp {
@@ -240,6 +242,12 @@ class DiffApp {
       const name = pro.split("/").pop().replace(/\.kicad_pro$/i, "");
       const path = `${dirname(pro) ? `${dirname(pro)}/` : ""}${name} — checks`;
       cmp.files.push({ path, previous: path, status: "modified", checks: { pro, name } });
+      // What the fab gets changes only when the board does.
+      const dir = dirname(pro);
+      if (this.checksApi.fabOutputs && cmp.files.some((x) => x.path.endsWith(".kicad_pcb") && (!dir || x.path.startsWith(`${dir}/`)))) {
+        const fab = `${dirname(pro) ? `${dirname(pro)}/` : ""}${name} — fab outputs`;
+        cmp.files.push({ path: fab, previous: fab, status: "modified", fab: { pro, name } });
+      }
     }
     const current = this.file;
     this.renderFileList();
@@ -352,6 +360,65 @@ class DiffApp {
     }
     if (this.res === res) {
       this.renderChecks(res);
+      this.renderChanges();
+      const i = this.cmp.files.findIndex((x) => this.cache.get(x.path) === res);
+      const cnt = $(`#cnt-${i}`);
+      if (cnt) cnt.textContent = String(res.diff.changes.length || "");
+    }
+  }
+
+  /** The fab outputs entry: what the Gerber layers, drill file, positions and board size of the two versions say. */
+  renderFab(res) {
+    const api = this.checksApi;
+    const st = api.status();
+    const sign = { added: "+", removed: "−", modified: "~" };
+    const ch = res.diff.changes;
+    let html = `<div class="chk-bar"><button class="btn" id="run-fab" ${st.ok ? "" : 'aria-disabled="true"'} title="${escapeHtml(st.title)}">${res.ran ? "Run again" : "Compare fab outputs"}</button><span class="muted">${escapeHtml(st.title)}</span></div>`;
+    if (res.error) html += `<p class="chk-error">${escapeHtml(res.error)}</p>`;
+    if (!res.ran && !res.error) html += `<p class="muted">Exports the Gerber layers, drill file and position file of both versions with KiCad and compares them: layers added or removed, drill hits per tool, components added, removed or moved (more than 0.01 mm, or rotated), and the board's size. Needs KiCad linked in Settings.</p>`;
+    if (res.ran) {
+      html += ch.length
+        ? `<table class="rules-table bom-diff"><thead><tr><th>What</th><th>Change</th></tr></thead>${ch.map((c, i) => `<tbody data-i="${i}"><tr><td><span class="st st-${c.kind}">${sign[c.kind]}</span> ${escapeHtml(c.label)}</td><td>${escapeHtml(c.detail)}</td></tr></tbody>`).join("")}</table>`
+        : `<p class="muted">Nothing the fab sees has changed: the same layers, drill hits, component positions and board size.</p>`;
+    }
+    $("#rules-view").innerHTML = html;
+    $("#run-fab").addEventListener("click", () => {
+      if (!api.status().ok) return toast(api.status().title, true);
+      this.doRunFab(res);
+    });
+    for (const tb of document.querySelectorAll("#rules-view tbody[data-i]")) tb.addEventListener("click", () => this.select(Number(tb.dataset.i)));
+  }
+
+  async doRunFab(res) {
+    res.error = null;
+    try {
+      const dir = dirname(res.pro);
+      const rel = (p) => (p && dir ? p.slice(dir.length + 1) : p);
+      const sides = {};
+      for (const side of ["base", "head"]) {
+        this.busy(`Exporting the ${side === "base" ? "old" : "new"} version…`);
+        const { files, entry } = await this.checkFiles(side, res.pro);
+        const pcb = entry?.pcb && rel(entry.pcb);
+        if (!pcb) {
+          if (side === "head") throw new Error("This project has no board on the new side");
+          sides[side] = null;
+          continue;
+        }
+        const outputs = await this.checksApi.fabOutputs(files, pcb);
+        const board = parsePcb(files.find((f) => f.path === pcb).text, pcb);
+        sides[side] = summariseOutputs(outputs, { name: pcb.split("/").pop().replace(/\.kicad_pcb$/i, ""), outline: outlineSize(boardOutline(board).outer) });
+      }
+      const d = diffFab(sides.base, sides.head);
+      res.diff = d;
+      res.ran = true;
+    } catch (e) {
+      console.error(e);
+      res.error = e.message ?? String(e);
+    } finally {
+      this.busy(null);
+    }
+    if (this.res === res) {
+      this.renderFab(res);
       this.renderChanges();
       const i = this.cmp.files.findIndex((x) => this.cache.get(x.path) === res);
       const cnt = $(`#cnt-${i}`);
@@ -591,6 +658,11 @@ class DiffApp {
       this.cache.set(fl.path, res);
       return res;
     }
+    if (fl.fab) {
+      const res = { kind: "fab", pro: fl.fab.pro, ran: false, error: null, diff: { changes: [], summary: { added: 0, removed: 0, modified: 0 } }, home: new BBox().add(0, 0).add(100, 100) };
+      this.cache.set(fl.path, res);
+      return res;
+    }
     if (fl.checks) {
       const res = { kind: "checks", pro: fl.checks.pro, results: null, error: null, diff: { changes: [], summary: { added: 0, removed: 0, modified: 0 } }, home: new BBox().add(0, 0).add(100, 100) };
       this.cache.set(fl.path, res);
@@ -643,12 +715,13 @@ class DiffApp {
       this.selected = -1;
       for (const b of document.querySelectorAll("#file-list button")) b.toggleAttribute("aria-current", this.cmp.files[Number(b.dataset.file)] === fl);
       $("#layer-preset").hidden = res.kind !== "pcb";
-      const table = res.kind === "rules" || res.kind === "bom" || res.kind === "checks";
+      const table = res.kind === "rules" || res.kind === "bom" || res.kind === "checks" || res.kind === "fab";
       $("#diff-main").classList.toggle("rules-mode", table);
       $("#rules-view").hidden = !table;
       if (res.kind === "rules") this.renderRules(res);
       if (res.kind === "bom") this.renderBom(res);
       if (res.kind === "checks") this.renderChecks(res);
+      if (res.kind === "fab") this.renderFab(res);
       const home = { x0: res.home.x0, y0: res.home.y0, x1: res.home.x1, y1: res.home.y1 };
       const empty = (msg) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${home.x0} ${home.y0} ${home.x1 - home.x0} ${home.y1 - home.y0}"><text x="${(home.x0 + home.x1) / 2}" y="${(home.y0 + home.y1) / 2}" text-anchor="middle" font-size="${(home.x1 - home.x0) / 40}" fill="#6e7681" font-family="sans-serif">${msg}</text></svg>`;
       this.before.setSvg(res.ra?.svg ?? empty("File does not exist in this version"), home);
@@ -665,8 +738,8 @@ class DiffApp {
       this.review.refresh();
       // A local copy opens its working files (the folder, with the project of this file), or the compared commit.
       const viewerHash = this.cmp.root
-        ? new URLSearchParams({ folder: this.cmp.root, project: fl.bom?.pro ?? fl.checks?.pro ?? fl.path.replace(/\.kicad_(sch|pcb|dru)$/i, ".kicad_pro"), ...(this.cmp.head.sha && { commit: this.cmp.head.sha }) })
-        : new URLSearchParams({ [forge(this.spec.forge).hashKey]: `${this.cmp.head.owner}/${this.cmp.head.repo}@${this.cmp.head.sha}${dirname(fl.path) ? `:${dirname(fl.path)}` : ""}`, tab: res.kind === "sch" ? "sch" : res.kind === "bom" ? "bom" : "pcb", ...(res.kind !== "rules" && res.kind !== "bom" && res.kind !== "checks" && { file: fl.path }) });
+        ? new URLSearchParams({ folder: this.cmp.root, project: fl.bom?.pro ?? fl.checks?.pro ?? fl.fab?.pro ?? fl.path.replace(/\.kicad_(sch|pcb|dru)$/i, ".kicad_pro"), ...(this.cmp.head.sha && { commit: this.cmp.head.sha }) })
+        : new URLSearchParams({ [forge(this.spec.forge).hashKey]: `${this.cmp.head.owner}/${this.cmp.head.repo}@${this.cmp.head.sha}${dirname(fl.path) ? `:${dirname(fl.path)}` : ""}`, tab: res.kind === "sch" ? "sch" : res.kind === "bom" ? "bom" : "pcb", ...(res.kind !== "rules" && res.kind !== "bom" && res.kind !== "checks" && res.kind !== "fab" && { file: fl.path }) });
       if (this.spec.pr) viewerHash.set("pr", `${this.spec.owner}/${this.spec.repo}#${this.spec.pr}`);
       $("#open-viewer").href = `index.html#${viewerHash}`;
       this.writeHash();
@@ -811,6 +884,11 @@ class DiffApp {
     this.selected = i;
     for (const b of document.querySelectorAll("#change-list button")) b.toggleAttribute("aria-current", Number(b.dataset.i) === i);
     document.querySelector(`#change-list button[data-i="${i}"]`)?.scrollIntoView({ block: "nearest" });
+    if (this.res?.kind === "fab") {
+      for (const tb of document.querySelectorAll("#rules-view tbody[data-i]")) tb.toggleAttribute("aria-current", Number(tb.dataset.i) === i);
+      document.querySelector(`#rules-view tbody[data-i="${i}"]`)?.scrollIntoView({ block: "nearest" });
+      return;
+    }
     if (this.res?.kind === "checks") {
       const v = this.res.diff.changes[i]?.violation;
       if (v) this.revealViolation(this.res, v).catch((e) => toast(e.message, true));

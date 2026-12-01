@@ -165,6 +165,28 @@ violations and a marker KiVi can read:
 Pull requests from forks can't be commented on with the default token; the comment
 job is skipped for them. Try it on a branch of one of your own repositories first.
 
+## Fabrication package
+
+**Fab package…** in the viewer's project bar (desktop app, KiCad linked, project
+with a board) asks where to save and makes one zip with KiCad's own exports:
+`gerbers/` (the board's stored plot settings, or outer and inner copper, paste,
+silkscreen, mask and the outline if it has none), `drill/` (Excellon and a PDF map),
+`assembly/positions.csv` (both sides, mm) and `assembly/bom.csv` (the same BOM the
+BOM tab shows), and `documentation/schematic.pdf`. Shift-click adds a STEP model
+of the board (`3d/`; slower). The name is `KiVi_<project>_<branch, tag or short
+commit>.zip` (`working` for a local copy's working files). Works on a project
+read from GitHub or GitLab too; its files go to a temporary folder that is deleted.
+
+In the visual diff, a **<project> — fab outputs** entry (when the board changed) runs
+the same exports on both versions and lists what the fab sees: Gerber layers added or
+removed, drill hits per tool (a new tool, a tool no longer used, other hit counts),
+components added, removed or moved (more than 0.01 mm, or rotated or flipped), and a
+changed board size.
+
+`docs/actions/kivi-release.yml` is a workflow for a hardware repository that attaches
+the same packages (without the BOM) to the GitHub release when a `v*` tag is pushed.
+Try it on a test tag of one of your own repositories first.
+
 ## Pull requests
 
 The second icon in the header lists open pull requests (and GitLab merge

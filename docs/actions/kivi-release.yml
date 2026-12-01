@@ -1,0 +1,73 @@
+# Fabrication package on release, for a hardware repository: when a `v*` tag is
+# pushed, KiCad's official container exports the same package KiVi's "Fab package…"
+# button makes (Gerbers from each board's stored plot settings, Excellon drill and
+# its map, a position file, the schematic as PDF) for every project in the repository,
+# zips each as KiVi_<project>_<tag>.zip and attaches them to the GitHub release.
+# Copy it to .github/workflows/kivi-release.yml in the hardware repository; KiVi's own
+# CI doesn't run it. The BOM CSV isn't in these zips (KiVi builds it in the app); use
+# kicad-cli sch export bom if you want one here.
+#
+# - Use the container image of the KiCad version the project is saved with.
+# - A board with no stored plot settings gets outer copper, paste, silkscreen, mask
+#   and the outline (edit EXTRA_LAYERS below for inner layers).
+name: KiVi release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write # attaching files to the release
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    container:
+      image: kicad/kicad:10.0
+      options: --user root
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install zip
+        run: command -v zip >/dev/null || (apt-get update -qq && apt-get install -y -qq zip)
+      - name: Export every project
+        shell: bash
+        env:
+          EXTRA_LAYERS: "F.Cu,B.Cu,F.Paste,B.Paste,F.SilkS,B.SilkS,F.Mask,B.Mask,Edge.Cuts"
+        run: |
+          set -eu
+          mkdir -p dist
+          find . -name '*.kicad_pro' -not -path './.git/*' | sort | while read -r pro; do
+            dir=$(dirname "$pro"); name=$(basename "$pro" .kicad_pro)
+            pcb="$dir/$name.kicad_pcb"; sch="$dir/$name.kicad_sch"
+            [ -f "$pcb" ] || continue
+            out="build/$name"; mkdir -p "$out/gerbers" "$out/drill" "$out/assembly" "$out/documentation"
+            kicad-cli pcb export gerbers --board-plot-params -o "$out/gerbers/" "$pcb" \
+              || kicad-cli pcb export gerbers --layers "$EXTRA_LAYERS" -o "$out/gerbers/" "$pcb"
+            # A board that never stored plot settings plots nothing with --board-plot-params.
+            [ -n "$(ls -A "$out/gerbers")" ] || kicad-cli pcb export gerbers --layers "$EXTRA_LAYERS" -o "$out/gerbers/" "$pcb"
+            kicad-cli pcb export drill --format excellon --generate-map --map-format pdf -o "$out/drill/" "$pcb"
+            kicad-cli pcb export pos --format csv --units mm --side both -o "$out/assembly/positions.csv" "$pcb"
+            [ ! -f "$sch" ] || kicad-cli sch export pdf -o "$out/documentation/schematic.pdf" "$sch"
+            (cd "$out" && zip -qr "$GITHUB_WORKSPACE/dist/KiVi_${name}_${GITHUB_REF_NAME}.zip" .)
+          done
+          ls -la dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fab-packages
+          path: dist/*.zip
+
+  release:
+    needs: package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: fab-packages
+          path: dist
+      - name: Attach the packages to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
+            || gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes "Fabrication packages made by KiCad's own exports."
+          gh release upload "$GITHUB_REF_NAME" dist/*.zip --clobber --repo "$GITHUB_REPOSITORY"

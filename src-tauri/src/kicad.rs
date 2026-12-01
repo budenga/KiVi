@@ -336,6 +336,265 @@ pub async fn kicad_check(program: String, files: Vec<ProjectFile>, kind: String,
     .map_err(|e| e.to_string())?
 }
 
+// ---- fabrication package (Gerbers, drill, positions, schematic PDF, STEP, BOM) ----
+
+/// One file of a fabrication package: its path in the package and its size.
+#[derive(Serialize, Debug)]
+pub struct PackageFile {
+    path: String,
+    size: u64,
+}
+
+#[derive(Serialize, Debug)]
+pub struct ExportSummary {
+    files: Vec<PackageFile>,
+    /// Things that went wrong without stopping the package (a schematic PDF or STEP model that couldn't be made).
+    warnings: Vec<String>,
+}
+
+/// One output of `kicad_fab_outputs`; `text` only for what the fab diff reads (drill, positions).
+#[derive(Serialize, Debug)]
+pub struct OutputFile {
+    path: String,
+    size: u64,
+    text: Option<String>,
+}
+
+/// Copper layers the board file names (`In1.Cu` …), for a plot with no stored settings.
+fn inner_layers(pcb_text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut rest = pcb_text;
+    while let Some(i) = rest.find("\"In") {
+        let tail = &rest[i + 1..];
+        let end = tail.find('"').unwrap_or(0);
+        let name = &tail[..end];
+        let digits = name.strip_prefix("In").and_then(|n| n.strip_suffix(".Cu"));
+        if digits.is_some_and(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit())) && !out.iter().any(|n| n == name) {
+            out.push(name.to_string());
+        }
+        rest = &tail[end.max(1)..];
+    }
+    out.sort_by_key(|n| n.trim_start_matches("In").trim_end_matches(".Cu").parse::<u32>().unwrap_or(0));
+    out
+}
+
+fn has_files(dir: &Path) -> bool {
+    std::fs::read_dir(dir).map(|mut d| d.any(|e| e.is_ok_and(|e| e.path().is_file()))).unwrap_or(false)
+}
+
+/// Gerbers (the board's stored plot settings, else outer and inner copper, paste, silk, mask and the outline)
+/// and the Excellon drill file (with its map when `map`) and the position file, into `out/…` of the scratch folder.
+fn fab_core(cli: &Path, work: &Scratch, pcb: &str, map: bool) -> Result<(), String> {
+    let dir = work.dir();
+    for d in ["out/gerbers", "out/drill", "out/assembly"] {
+        std::fs::create_dir_all(dir.join(d)).map_err(|e| e.to_string())?;
+    }
+    let stored = run_cli(cli, &["pcb", "export", "gerbers", "--board-plot-params", "-o", "out/gerbers/", pcb], dir, CLI_TIMEOUT);
+    if stored.is_err() || !has_files(&dir.join("out/gerbers")) {
+        // An older KiCad without --board-plot-params, or a board that never stored any: a standard set.
+        let text = std::fs::read_to_string(dir.join(pcb)).unwrap_or_default();
+        let mut layers: Vec<String> = vec!["F.Cu".into()];
+        layers.extend(inner_layers(&text));
+        layers.extend(["B.Cu", "F.Paste", "B.Paste", "F.SilkS", "B.SilkS", "F.Mask", "B.Mask", "Edge.Cuts"].map(String::from));
+        let list = layers.join(",");
+        run_cli(cli, &["pcb", "export", "gerbers", "--layers", &list, "-o", "out/gerbers/", pcb], dir, CLI_TIMEOUT)?;
+    }
+    let mut drill = vec!["pcb", "export", "drill", "--format", "excellon", "-o", "out/drill/"];
+    if map {
+        drill.extend(["--generate-map", "--map-format", "pdf"]);
+    }
+    drill.push(pcb);
+    run_cli(cli, &drill, dir, CLI_TIMEOUT)?;
+    run_cli(cli, &["pcb", "export", "pos", "--format", "csv", "--units", "mm", "--side", "both", "-o", "out/assembly/positions.csv", pcb], dir, CLI_TIMEOUT)?;
+    Ok(())
+}
+
+/// Every file under `root`, as ("a/b.ext", path), sorted.
+fn walk_files(root: &Path) -> Vec<(String, PathBuf)> {
+    fn go(dir: &Path, prefix: &str, out: &mut Vec<(String, PathBuf)>) {
+        let Ok(rd) = std::fs::read_dir(dir) else { return };
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let rel = if prefix.is_empty() { name } else { format!("{prefix}/{name}") };
+            let p = e.path();
+            if p.is_dir() {
+                go(&p, &rel, out);
+            } else if p.is_file() {
+                out.push((rel, p));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    go(root, "", &mut out);
+    out.sort();
+    out
+}
+
+/// The fab outputs the diff compares: Gerber layer names and sizes, the drill file and the positions (text).
+#[tauri::command]
+pub async fn kicad_fab_outputs(program: String, files: Vec<ProjectFile>, pcb: String) -> Result<Vec<OutputFile>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let pcb_rel = safe_rel(&pcb)?;
+        if !pcb_rel.extension().is_some_and(|e| e.eq_ignore_ascii_case("kicad_pcb")) || !files.iter().any(|f| f.path == pcb) {
+            return Err(format!("{pcb}: not a .kicad_pcb file of this project"));
+        }
+        let cli = cli_of(&program)?;
+        let work = Scratch::with_files(&files)?;
+        fab_core(&cli, &work, &pcb_rel.to_string_lossy(), false)?;
+        let out = work.dir().join("out");
+        Ok(walk_files(&out)
+            .into_iter()
+            .map(|(path, full)| {
+                let size = std::fs::metadata(&full).map(|m| m.len()).unwrap_or(0);
+                let text = (path.ends_with(".drl") || path.ends_with(".csv")) && size <= 4_000_000;
+                OutputFile { path, size, text: text.then(|| std::fs::read_to_string(&full).unwrap_or_default()) }
+            })
+            .collect())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Make the fabrication package of a project and save it as a zip at `dest` (a path the user chose in a save
+/// dialog): Gerbers and drill (+ map), positions, the BOM (`bom_csv`, made by the page so it matches the BOM tab),
+/// the schematic PDF when there is a schematic, and a STEP model when `step`.
+#[tauri::command]
+pub async fn kicad_export(program: String, files: Vec<ProjectFile>, pcb: String, sch: Option<String>, bom_csv: Option<String>, step: bool, dest: String) -> Result<ExportSummary, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let pcb_rel = safe_rel(&pcb)?;
+        if !pcb_rel.extension().is_some_and(|e| e.eq_ignore_ascii_case("kicad_pcb")) || !files.iter().any(|f| f.path == pcb) {
+            return Err(format!("{pcb}: not a .kicad_pcb file of this project"));
+        }
+        let sch_rel = match &sch {
+            Some(s) => {
+                let r = safe_rel(s)?;
+                if !r.extension().is_some_and(|e| e.eq_ignore_ascii_case("kicad_sch")) || !files.iter().any(|f| &f.path == s) {
+                    return Err(format!("{s}: not a .kicad_sch file of this project"));
+                }
+                Some(r)
+            }
+            None => None,
+        };
+        let dest = PathBuf::from(&dest);
+        if !dest.is_absolute() || !dest.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip")) || !dest.parent().is_some_and(Path::is_dir) {
+            return Err(format!("{}: pick a .zip file in an existing folder", dest.display()));
+        }
+        let cli = cli_of(&program)?;
+        let work = Scratch::with_files(&files)?;
+        let mut warnings = Vec::new();
+        fab_core(&cli, &work, &pcb_rel.to_string_lossy(), true)?;
+        let dir = work.dir();
+        if let Some(csv) = &bom_csv {
+            std::fs::write(dir.join("out/assembly/bom.csv"), csv).map_err(|e| e.to_string())?;
+        }
+        if let Some(s) = &sch_rel {
+            std::fs::create_dir_all(dir.join("out/documentation")).map_err(|e| e.to_string())?;
+            if let Err(e) = run_cli(&cli, &["sch", "export", "pdf", "-o", "out/documentation/schematic.pdf", &s.to_string_lossy()], dir, CLI_TIMEOUT) {
+                warnings.push(format!("Schematic PDF: {e}"));
+            }
+        }
+        if step {
+            std::fs::create_dir_all(dir.join("out/3d")).map_err(|e| e.to_string())?;
+            let name = pcb_rel.file_stem().and_then(|n| n.to_str()).unwrap_or("board");
+            let target = format!("out/3d/{name}.step");
+            if let Err(e) = run_cli(&cli, &["pcb", "export", "step", "--force", "--subst-models", "-o", &target, &pcb_rel.to_string_lossy()], dir, STEP_TIMEOUT) {
+                warnings.push(format!("STEP model: {e}"));
+            }
+        }
+        let entries = walk_files(&dir.join("out"));
+        let partial = dest.with_extension("zip.part");
+        let sizes = write_zip(&partial, &entries).inspect_err(|_| {
+            let _ = std::fs::remove_file(&partial);
+        })?;
+        std::fs::rename(&partial, &dest).map_err(|e| format!("{}: {e}", dest.display()))?;
+        Ok(ExportSummary { files: entries.iter().zip(sizes).map(|((path, _), size)| PackageFile { path: path.clone(), size }).collect(), warnings })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// STEP exports load every 3D model: longer than a plot.
+const STEP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(600);
+
+fn crc32(data: &[u8], mut crc: u32) -> u32 {
+    static TABLE: std::sync::OnceLock<[u32; 256]> = std::sync::OnceLock::new();
+    let table = TABLE.get_or_init(|| {
+        let mut t = [0u32; 256];
+        for (i, e) in t.iter_mut().enumerate() {
+            let mut c = i as u32;
+            for _ in 0..8 {
+                c = if c & 1 != 0 { 0xEDB8_8320 ^ (c >> 1) } else { c >> 1 };
+            }
+            *e = c;
+        }
+        t
+    });
+    crc = !crc;
+    for &b in data {
+        crc = table[((crc ^ b as u32) & 0xFF) as usize] ^ (crc >> 8);
+    }
+    !crc
+}
+
+/// A zip archive with the files stored uncompressed (a plain, universally readable
+/// archive; Gerbers are small). Returns each file's size. Files over 4 GB aren't supported (no zip64).
+fn write_zip(dest: &Path, entries: &[(String, PathBuf)]) -> Result<Vec<u64>, String> {
+    use std::io::Write;
+    let io = |e: std::io::Error| e.to_string();
+    let mut out = std::io::BufWriter::new(std::fs::File::create(dest).map_err(io)?);
+    let mut pos: u64 = 0;
+    let mut central: Vec<u8> = Vec::new();
+    let mut sizes = Vec::new();
+    // 2026-01-01 00:00 in DOS time: archives are reproducible.
+    let (dos_time, dos_date): (u16, u16) = (0, ((2026 - 1980) << 9) | (1 << 5) | 1);
+    for (name, path) in entries {
+        let data = std::fs::read(path).map_err(|e| format!("{name}: {e}"))?;
+        if data.len() as u64 >= 0xFFFF_FFFF || pos >= 0xFFFF_FFFF || entries.len() >= 0xFFFF {
+            return Err("The package is too big for a zip file".into());
+        }
+        let crc = crc32(&data, 0);
+        let nb = name.as_bytes();
+        let mut local = Vec::with_capacity(30 + nb.len());
+        local.extend_from_slice(&0x0403_4B50u32.to_le_bytes());
+        local.extend_from_slice(&20u16.to_le_bytes()); // version needed
+        local.extend_from_slice(&0x0800u16.to_le_bytes()); // UTF-8 names
+        local.extend_from_slice(&0u16.to_le_bytes()); // stored
+        local.extend_from_slice(&dos_time.to_le_bytes());
+        local.extend_from_slice(&dos_date.to_le_bytes());
+        local.extend_from_slice(&crc.to_le_bytes());
+        local.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        local.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        local.extend_from_slice(&(nb.len() as u16).to_le_bytes());
+        local.extend_from_slice(&0u16.to_le_bytes());
+        local.extend_from_slice(nb);
+        out.write_all(&local).map_err(io)?;
+        out.write_all(&data).map_err(io)?;
+        central.extend_from_slice(&0x0201_4B50u32.to_le_bytes());
+        central.extend_from_slice(&20u16.to_le_bytes()); // made by
+        central.extend_from_slice(&local[4..30]); // version needed … extra length (same fields)
+        central.extend_from_slice(&0u16.to_le_bytes()); // comment length
+        central.extend_from_slice(&0u16.to_le_bytes()); // disk
+        central.extend_from_slice(&0u16.to_le_bytes()); // internal attrs
+        central.extend_from_slice(&0u32.to_le_bytes()); // external attrs
+        central.extend_from_slice(&(pos as u32).to_le_bytes());
+        central.extend_from_slice(nb);
+        pos += local.len() as u64 + data.len() as u64;
+        sizes.push(data.len() as u64);
+    }
+    out.write_all(&central).map_err(io)?;
+    let mut end = Vec::new();
+    end.extend_from_slice(&0x0605_4B50u32.to_le_bytes());
+    end.extend_from_slice(&[0, 0, 0, 0]);
+    end.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+    end.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+    end.extend_from_slice(&(central.len() as u32).to_le_bytes());
+    end.extend_from_slice(&(pos as u32).to_le_bytes());
+    end.extend_from_slice(&0u16.to_le_bytes());
+    out.write_all(&end).map_err(io)?;
+    out.flush().map_err(io)?;
+    Ok(sizes)
+}
+
 /// The AppImage's launcher points GTK, GIO and XDG_DATA_DIRS into the image
 /// (`$APPDIR/usr/…`). KiCad must start with the system's own, so those entries
 /// are dropped from what the child inherits (and KiVi's own GTK_USE_PORTAL, picker.rs).
@@ -543,6 +802,81 @@ mod tests {
         assert!(serde_json::from_str::<Value>(&erc).unwrap()["sheets"].is_array());
         let drc = tauri::async_runtime::block_on(kicad_check(kicad, files(), "drc".into(), "pic_programmer.kicad_pcb".into())).unwrap();
         assert!(serde_json::from_str::<Value>(&drc).unwrap()["violations"].is_array());
+    }
+
+    #[test]
+    fn crc32_and_zip_are_valid() {
+        assert_eq!(crc32(b"123456789", 0), 0xCBF4_3926);
+        let dir = temp("zip");
+        std::fs::write(dir.join("a.txt"), "hello").unwrap();
+        std::fs::write(dir.join("b.bin"), vec![7u8; 1000]).unwrap();
+        let zip = dir.join("t.zip");
+        let sizes = write_zip(&zip, &[("gerbers/a.txt".into(), dir.join("a.txt")), ("b é.bin".into(), dir.join("b.bin"))]).unwrap();
+        assert_eq!(sizes, vec![5, 1000]);
+        // Read it back by hand: end of central directory, then the central entries.
+        let z = std::fs::read(&zip).unwrap();
+        let eocd = z.len() - 22;
+        assert_eq!(&z[eocd..eocd + 4], &0x0605_4B50u32.to_le_bytes());
+        assert_eq!(u16::from_le_bytes([z[eocd + 10], z[eocd + 11]]), 2);
+        let cd = u32::from_le_bytes(z[eocd + 16..eocd + 20].try_into().unwrap()) as usize;
+        assert_eq!(&z[cd..cd + 4], &0x0201_4B50u32.to_le_bytes());
+        let crc = u32::from_le_bytes(z[cd + 16..cd + 20].try_into().unwrap());
+        assert_eq!(crc, crc32(b"hello", 0));
+        let off = u32::from_le_bytes(z[cd + 42..cd + 46].try_into().unwrap()) as usize;
+        assert_eq!(off, 0);
+        assert_eq!(&z[30 + 13..30 + 13 + 5], b"hello");
+        // The system's unzip agrees, where there is one.
+        if let Ok(out) = Command::new("unzip").arg("-t").arg(&zip).output() {
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn inner_copper_layers_are_found_in_order() {
+        let text = r#"(layers (0 "F.Cu" signal) (4 "In2.Cu" signal) (6 "In10.Cu" signal) (2 "In1.Cu" signal) (31 "B.Cu" signal)) (layer "In2.Cu") (net "Inx.Cu")"#;
+        assert_eq!(inner_layers(text), vec!["In1.Cu", "In2.Cu", "In10.Cu"]);
+        assert!(inner_layers("(layers (0 \"F.Cu\" signal))").is_empty());
+    }
+
+    #[test]
+    fn export_refuses_bad_destinations_and_files() {
+        let files = || vec![ProjectFile { path: "a.kicad_pcb".into(), text: "".into() }];
+        let run = |dest: &str, pcb: &str, sch: Option<&str>| tauri::async_runtime::block_on(kicad_export("/nonexistent".into(), files(), pcb.into(), sch.map(String::from), None, false, dest.into()));
+        assert!(run("/tmp/out.zip", "b.kicad_pcb", None).unwrap_err().contains("not a .kicad_pcb"));
+        assert!(run("/tmp/out.zip", "a.kicad_pcb", Some("../x.kicad_sch")).is_err());
+        assert!(run("/tmp/out.zip", "a.kicad_pcb", Some("a.kicad_sch")).unwrap_err().contains("not a .kicad_sch"));
+        assert!(run("relative.zip", "a.kicad_pcb", None).unwrap_err().contains("pick a .zip"));
+        assert!(run("/tmp/out.txt", "a.kicad_pcb", None).unwrap_err().contains("pick a .zip"));
+        assert!(run("/nonexistent-dir/out.zip", "a.kicad_pcb", None).unwrap_err().contains("pick a .zip"));
+    }
+
+    /// Real kicad-cli: the package of a demo, then the system's unzip lists it.
+    /// KIVI_TEST_KICAD=/Applications/KiCad cargo test --lib -- --ignored real_kicad_export
+    #[test]
+    #[ignore]
+    fn real_kicad_export() {
+        let kicad = std::env::var("KIVI_TEST_KICAD").expect("KIVI_TEST_KICAD");
+        let demo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/kicad-demos/pic_programmer");
+        let read = |n: &str| ProjectFile { path: n.into(), text: std::fs::read_to_string(demo.join(n)).unwrap() };
+        let files = || vec![read("pic_programmer.kicad_pro"), read("pic_programmer.kicad_sch"), read("pic_programmer.kicad_pcb")];
+        let dir = temp("export");
+        let dest = dir.join("pkg.zip");
+        let sum = tauri::async_runtime::block_on(kicad_export(kicad.clone(), files(), "pic_programmer.kicad_pcb".into(), Some("pic_programmer.kicad_sch".into()), Some("a,b\n".into()), false, dest.to_string_lossy().into())).unwrap();
+        println!("{sum:#?}");
+        let names: Vec<&str> = sum.files.iter().map(|f| f.path.as_str()).collect();
+        for want in ["drill/pic_programmer.drl", "assembly/positions.csv", "assembly/bom.csv", "documentation/schematic.pdf"] {
+            assert!(names.contains(&want), "{want} in {names:?}");
+        }
+        assert!(names.iter().any(|n| n.starts_with("gerbers/") && n.ends_with(".gtl")));
+        assert!(sum.warnings.is_empty(), "{:?}", sum.warnings);
+        if let Ok(out) = Command::new("unzip").arg("-t").arg(&dest).output() {
+            assert!(out.status.success());
+        }
+        let outputs = tauri::async_runtime::block_on(kicad_fab_outputs(kicad, files(), "pic_programmer.kicad_pcb".into())).unwrap();
+        assert!(outputs.iter().any(|o| o.path == "assembly/positions.csv" && o.text.as_deref().is_some_and(|t| t.starts_with("Ref,Val"))));
+        assert!(outputs.iter().all(|o| !o.path.ends_with(".pdf")), "no map in the diff outputs");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// The KiCad installed on this machine, if any: `cargo test -- --ignored installed_kicad --nocapture`.

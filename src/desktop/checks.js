@@ -9,12 +9,18 @@ export function checksApi() {
     status() {
       const k = linkedKicad();
       if (!k) return { ok: false, title: "Link KiCad in Settings first" };
-      return { ok: true, title: `Checks run with KiCad ${k.version}`, version: k.version };
+      return { ok: true, title: `Runs with the linked KiCad ${k.version}`, version: k.version };
     },
     run(kind, files, target) {
       const k = linkedKicad();
       if (!k) return Promise.reject(new Error("Link KiCad in Settings first"));
       return invoke("kicad_check", { program: k.program, files, kind, target });
+    },
+    /** Gerber layers, drill and position file of a board, for the diff page's fab outputs view (kicad_fab_outputs). */
+    fabOutputs(files, pcb) {
+      const k = linkedKicad();
+      if (!k) return Promise.reject(new Error("Link KiCad in Settings first"));
+      return invoke("kicad_fab_outputs", { program: k.program, files, pcb });
     },
   };
 }

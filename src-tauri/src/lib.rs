@@ -291,6 +291,8 @@ pub fn run() {
             kicad::kicad_inspect,
             kicad::kicad_open,
             kicad::kicad_check,
+            kicad::kicad_export,
+            kicad::kicad_fab_outputs,
             git::git_info,
             git::git_status,
             git::git_clone,
