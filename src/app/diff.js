@@ -391,7 +391,7 @@ class DiffApp {
     if (res.ran) {
       html += ch.length
         ? `<table class="rules-table bom-diff"><thead><tr><th>What</th><th>Change</th></tr></thead>${ch.map((c, i) => `<tbody data-i="${i}"><tr><td><span class="st st-${c.kind}">${sign[c.kind]}</span> ${escapeHtml(c.label)}</td><td>${escapeHtml(c.detail)}</td></tr></tbody>`).join("")}</table>`
-        : `<p class="muted">Nothing the fab sees has changed: the same layers, drill hits, component positions and board size.</p>`;
+        : `<p class="muted">No change in the layers, drill hits per tool, component positions or board size. Other edits (a moved track, a zone, silkscreen) are not compared here: look at the Gerbers or the board diff.</p>`;
     }
     $("#rules-view").innerHTML = html;
     $("#run-fab").addEventListener("click", () => {
@@ -402,14 +402,18 @@ class DiffApp {
   }
 
   async doRunFab(res) {
+    if (res.running) return; // a second click would end the first run's overlay
+    res.running = true;
     res.error = null;
+    const cmp = this.cmp;
     try {
       const dir = dirname(res.pro);
       const rel = (p) => (p && dir ? p.slice(dir.length + 1) : p);
       const sides = {};
       for (const side of ["base", "head"]) {
         this.busy(`Exporting the ${side === "base" ? "old" : "new"} version…`);
-        const { files, entry } = await this.checkFiles(side, res.pro);
+        const { files, entry } = await this.checkFiles(side, res.pro, cmp);
+        if (this.cmp !== cmp) return; // the sides changed meanwhile
         const pcb = entry?.pcb && rel(entry.pcb);
         if (!pcb) {
           if (side === "head") throw new Error("This project has no board on the new side");
@@ -427,6 +431,7 @@ class DiffApp {
       console.error(e);
       res.error = e.message ?? String(e);
     } finally {
+      res.running = false;
       this.busy(null);
     }
     if (this.res === res) {

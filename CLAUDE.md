@@ -546,9 +546,12 @@ README doesn't: conventions, environment and pitfalls.
   drill + PDF map, a CSV position file (mm, both sides), the schematic as PDF (a
   failure is a warning), optionally a STEP model (Shift-click on the button; 600 s),
   adds the BOM CSV the page made with `src/bom/model.js` (so it equals the BOM tab) and
-  writes one stored zip (`write_zip`, no crate; no zip64) at `dest`, which the user
-  picked in the save dialog (`dialog:allow-save`; Rust only accepts an absolute `.zip` in an
-  existing folder, writes `.zip.part` then renames). The package layout: `gerbers/`,
+  writes one stored zip (`write_zip`, no crate; no zip64). Where it goes is asked from
+  Rust with the system's save dialog inside `kicad_export` (the page passes only a default
+  name, so it can't choose a path; no `dialog:allow-save` capability); the target must be an
+  absolute `.zip` in an existing folder and, if it exists, a regular file; the zip is written
+  to a uniquely named `.part` (created exclusively) and renamed. A project file under `out/`
+  is refused (it would mix into the package). The package layout: `gerbers/`,
   `drill/`, `assembly/positions.csv` + `bom.csv`, `documentation/schematic.pdf`, `3d/`.
 - `kicad_fab_outputs(program, files, pcb)` gives the diff the same outputs (no map, no
   PDF): path, size and, for `.drl`/`.csv`, the text.

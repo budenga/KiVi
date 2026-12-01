@@ -3,7 +3,7 @@
 // kicad-cli and writes one zip where the user chose: Gerbers, drill (+ map), positions, the
 // BOM as the BOM tab has it, the schematic as PDF.
 
-import { invoke, linkedKicad, saveFile, GitRevSource } from "./tauri.js";
+import { invoke, linkedKicad, GitRevSource } from "./tauri.js";
 import { toast } from "../app/ui.js";
 import { projectParts, extraColumns, groupParts, bomCsv } from "../bom/model.js";
 import { collectProjectFiles, packageName } from "../fab/package.js";
@@ -30,14 +30,23 @@ export async function exportFabPackage(app, { step = false } = {}) {
   if (!ok) throw new Error(title);
   const dir = entry.dir ?? "";
   const rel = (p) => (p && dir ? p.slice(dir.length + 1) : p);
-  const dest = await saveFile("Save the fabrication package", packageName(entry.name ?? app.project?.name ?? "project", versionOf(app.source)));
-  if (!dest) return;
+  if (exporting) return; // a second click while the first is running would write the same file twice
+  exporting = true;
+  try {
+  const defaultName = packageName(entry.name ?? app.project?.name ?? "project", versionOf(app.source));
   toast("Making the fabrication package with KiCad…");
   const files = await collectProjectFiles(app.source, dir);
   const parts = app.project ? projectParts(app.project) : [];
   const extra = extraColumns(parts);
   const csv = parts.length ? bomCsv(groupParts(parts, extra).sort((a, b) => a.refs[0].localeCompare(b.refs[0], undefined, { numeric: true })), extra) : null;
-  const summary = await invoke("kicad_export", { program: k.program, files, pcb: rel(entry.pcb), sch: entry.sch ? rel(entry.sch) : null, bomCsv: csv, step, dest });
+  const summary = await invoke("kicad_export", { program: k.program, files, pcb: rel(entry.pcb), sch: entry.sch ? rel(entry.sch) : null, bomCsv: csv, step, defaultName });
+  // Rust asks where to save (a page can't choose the path): null = the user cancelled.
+  if (!summary) return toast("Cancelled");
   const warn = summary.warnings.length ? ` (${summary.warnings.join("; ")})` : "";
-  toast(`Saved ${summary.files.length} files to ${dest.split(/[\\/]/).pop()}${warn}`, summary.warnings.length > 0);
+  toast(`Saved ${summary.files.length} files${warn}`, summary.warnings.length > 0);
+  } finally {
+    exporting = false;
+  }
 }
+
+let exporting = false;

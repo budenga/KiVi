@@ -16,39 +16,49 @@ on:
   push:
     tags: ["v*"]
 
-permissions:
-  contents: write # attaching files to the release
+permissions: {}
 
 jobs:
   package:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read # the job that runs kicad-cli on the repository's files holds no write token
     container:
       image: kicad/kicad:10.0
       options: --user root
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Install zip
         run: command -v zip >/dev/null || (apt-get update -qq && apt-get install -y -qq zip)
       - name: Export every project
         shell: bash
         env:
+          # A tag like release/v1 has a slash: not usable in a file name.
+          TAG: ${{ github.ref_name }}
           EXTRA_LAYERS: "F.Cu,B.Cu,F.Paste,B.Paste,F.SilkS,B.SilkS,F.Mask,B.Mask,Edge.Cuts"
         run: |
           set -eu
+          TAG=$(echo "$TAG" | tr '/ ' '__')
           mkdir -p dist
           find . -name '*.kicad_pro' -not -path './.git/*' | sort | while read -r pro; do
             dir=$(dirname "$pro"); name=$(basename "$pro" .kicad_pro)
             pcb="$dir/$name.kicad_pcb"; sch="$dir/$name.kicad_sch"
             [ -f "$pcb" ] || continue
-            out="build/$name"; mkdir -p "$out/gerbers" "$out/drill" "$out/assembly" "$out/documentation"
+            # Two projects with the same name in different folders must not share a folder or a zip:
+            # the folder path (slashes as underscores) is part of the name when needed.
+            slug="$name"; [ "$dir" = "." ] || slug="$(echo "${dir#./}" | tr '/ ' '__')__$name"
+            out="build/$slug"; mkdir -p "$out/gerbers" "$out/drill" "$out/assembly" "$out/documentation"
             kicad-cli pcb export gerbers --board-plot-params -o "$out/gerbers/" "$pcb" \
               || kicad-cli pcb export gerbers --layers "$EXTRA_LAYERS" -o "$out/gerbers/" "$pcb"
             # A board that never stored plot settings plots nothing with --board-plot-params.
             [ -n "$(ls -A "$out/gerbers")" ] || kicad-cli pcb export gerbers --layers "$EXTRA_LAYERS" -o "$out/gerbers/" "$pcb"
             kicad-cli pcb export drill --format excellon --generate-map --map-format pdf -o "$out/drill/" "$pcb"
             kicad-cli pcb export pos --format csv --units mm --side both -o "$out/assembly/positions.csv" "$pcb"
-            [ ! -f "$sch" ] || kicad-cli sch export pdf -o "$out/documentation/schematic.pdf" "$sch"
-            (cd "$out" && zip -qr "$GITHUB_WORKSPACE/dist/KiVi_${name}_${GITHUB_REF_NAME}.zip" .)
+            if [ -f "$sch" ]; then kicad-cli sch export pdf -o "$out/documentation/schematic.pdf" "$sch"
+            else echo "::notice::$pro: no $name.kicad_sch next to it (a root sheet with another name?), so no schematic PDF"; fi
+            (cd "$out" && zip -qr "$GITHUB_WORKSPACE/dist/KiVi_${slug}_${TAG}.zip" .)
           done
           ls -la dist
       - uses: actions/upload-artifact@v4
@@ -59,6 +69,8 @@ jobs:
   release:
     needs: package
     runs-on: ubuntu-latest
+    permissions:
+      contents: write # attaching files to the release: only this job, which runs no repository code
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -69,5 +81,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
-            || gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes "Fabrication packages made by KiCad's own exports."
+            || { pre=""; case "$GITHUB_REF_NAME" in *-*) pre="--prerelease";; esac   # v1.0-rc1 is a pre-release
+                 gh release create "$GITHUB_REF_NAME" $pre --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes "Fabrication packages made by KiCad's own exports."; }
           gh release upload "$GITHUB_REF_NAME" dist/*.zip --clobber --repo "$GITHUB_REPOSITORY"

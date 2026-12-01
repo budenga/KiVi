@@ -495,10 +495,7 @@ fn walk_files(root: &Path) -> Vec<(String, PathBuf)> {
 #[tauri::command]
 pub async fn kicad_fab_outputs(program: String, files: Vec<ProjectFile>, pcb: String) -> Result<Vec<OutputFile>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let pcb_rel = safe_rel(&pcb)?;
-        if !pcb_rel.extension().is_some_and(|e| e.eq_ignore_ascii_case("kicad_pcb")) || !files.iter().any(|f| f.path == pcb) {
-            return Err(format!("{pcb}: not a .kicad_pcb file of this project"));
-        }
+        let (pcb_rel, _) = check_export_args(&files, &pcb, &None)?;
         let cli = cli_of(&program)?;
         let work = Scratch::with_files(&files)?;
         fab_core(&cli, &work, &pcb_rel.to_string_lossy(), false)?;
@@ -516,62 +513,107 @@ pub async fn kicad_fab_outputs(program: String, files: Vec<ProjectFile>, pcb: St
     .map_err(|e| e.to_string())?
 }
 
-/// Make the fabrication package of a project and save it as a zip at `dest` (a path the user chose in a save
-/// dialog): Gerbers and drill (+ map), positions, the BOM (`bom_csv`, made by the page so it matches the BOM tab),
-/// the schematic PDF when there is a schematic, and a STEP model when `step`.
+/// Make the fabrication package of a project and save it as a zip: Gerbers and drill (+ map), positions, the BOM
+/// (`bom_csv`, made by the page so it matches the BOM tab), the schematic PDF when there is a schematic, and a STEP
+/// model when `step`. Where it goes is asked here, with the system's save dialog, so the page can't choose a path:
+/// `None` when the user cancels.
 #[tauri::command]
-pub async fn kicad_export(program: String, files: Vec<ProjectFile>, pcb: String, sch: Option<String>, bom_csv: Option<String>, step: bool, dest: String) -> Result<ExportSummary, String> {
+#[allow(clippy::too_many_arguments)]
+pub async fn kicad_export(
+    app: tauri::AppHandle,
+    program: String,
+    files: Vec<ProjectFile>,
+    pcb: String,
+    sch: Option<String>,
+    bom_csv: Option<String>,
+    step: bool,
+    default_name: String,
+) -> Result<Option<ExportSummary>, String> {
+    use tauri_plugin_dialog::DialogExt;
     tauri::async_runtime::spawn_blocking(move || {
-        let pcb_rel = safe_rel(&pcb)?;
-        if !pcb_rel.extension().is_some_and(|e| e.eq_ignore_ascii_case("kicad_pcb")) || !files.iter().any(|f| f.path == pcb) {
-            return Err(format!("{pcb}: not a .kicad_pcb file of this project"));
-        }
-        let sch_rel = match &sch {
-            Some(s) => {
-                let r = safe_rel(s)?;
-                if !r.extension().is_some_and(|e| e.eq_ignore_ascii_case("kicad_sch")) || !files.iter().any(|f| &f.path == s) {
-                    return Err(format!("{s}: not a .kicad_sch file of this project"));
-                }
-                Some(r)
-            }
-            None => None,
+        let name: String = default_name.chars().filter(|c| !c.is_control() && !"/\\:*?\"<>|".contains(*c)).collect();
+        let name = if name.to_ascii_lowercase().ends_with(".zip") { name } else { format!("{name}.zip") };
+        // Check what the page sent before asking the user anything.
+        check_export_args(&files, &pcb, &sch)?;
+        let Some(dest) = app.dialog().file().set_title("Save the fabrication package").set_file_name(&name).add_filter("ZIP", &["zip"]).blocking_save_file() else {
+            return Ok(None);
         };
-        let dest = PathBuf::from(&dest);
-        if !dest.is_absolute() || !dest.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip")) || !dest.parent().is_some_and(Path::is_dir) {
-            return Err(format!("{}: pick a .zip file in an existing folder", dest.display()));
-        }
-        let cli = cli_of(&program)?;
-        let work = Scratch::with_files(&files)?;
-        let mut warnings = Vec::new();
-        fab_core(&cli, &work, &pcb_rel.to_string_lossy(), true)?;
-        let dir = work.dir();
-        if let Some(csv) = &bom_csv {
-            std::fs::write(dir.join("out/assembly/bom.csv"), csv).map_err(|e| e.to_string())?;
-        }
-        if let Some(s) = &sch_rel {
-            std::fs::create_dir_all(dir.join("out/documentation")).map_err(|e| e.to_string())?;
-            if let Err(e) = run_cli(&cli, &["sch", "export", "pdf", "-o", "out/documentation/schematic.pdf", &s.to_string_lossy()], dir, CLI_TIMEOUT) {
-                warnings.push(format!("Schematic PDF: {e}"));
-            }
-        }
-        if step {
-            std::fs::create_dir_all(dir.join("out/3d")).map_err(|e| e.to_string())?;
-            let name = pcb_rel.file_stem().and_then(|n| n.to_str()).unwrap_or("board");
-            let target = format!("out/3d/{name}.step");
-            if let Err(e) = run_cli(&cli, &["pcb", "export", "step", "--force", "--subst-models", "-o", &target, &pcb_rel.to_string_lossy()], dir, STEP_TIMEOUT) {
-                warnings.push(format!("STEP model: {e}"));
-            }
-        }
-        let entries = walk_files(&dir.join("out"));
-        let partial = dest.with_extension("zip.part");
-        let sizes = write_zip(&partial, &entries).inspect_err(|_| {
-            let _ = std::fs::remove_file(&partial);
-        })?;
-        std::fs::rename(&partial, &dest).map_err(|e| format!("{}: {e}", dest.display()))?;
-        Ok(ExportSummary { files: entries.iter().zip(sizes).map(|((path, _), size)| PackageFile { path: path.clone(), size }).collect(), warnings })
+        let dest = dest.into_path().map_err(|e| e.to_string())?;
+        export_to(&program, &files, &pcb, sch.as_deref(), bom_csv.as_deref(), step, &dest).map(Some)
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+fn check_export_args(files: &[ProjectFile], pcb: &str, sch: &Option<String>) -> Result<(PathBuf, Option<PathBuf>), String> {
+    let pcb_rel = safe_rel(pcb)?;
+    if !pcb_rel.extension().is_some_and(|e| e.eq_ignore_ascii_case("kicad_pcb")) || !files.iter().any(|f| f.path == pcb) {
+        return Err(format!("{pcb}: not a .kicad_pcb file of this project"));
+    }
+    // The package is made in `out/` of the scratch folder: a project file there would end up in it.
+    if files.iter().any(|f| f.path.starts_with("out/")) {
+        return Err("A project file under out/ would be mixed into the package: rename that folder".into());
+    }
+    let sch_rel = match sch {
+        Some(s) => {
+            let r = safe_rel(s)?;
+            if !r.extension().is_some_and(|e| e.eq_ignore_ascii_case("kicad_sch")) || !files.iter().any(|f| &f.path == s) {
+                return Err(format!("{s}: not a .kicad_sch file of this project"));
+            }
+            Some(r)
+        }
+        None => None,
+    };
+    Ok((pcb_rel, sch_rel))
+}
+
+/// The package itself, written to `dest` (a path the user chose in the save dialog): checked, made in a scratch folder,
+/// written next to `dest` under a unique name and renamed over it.
+fn export_to(program: &str, files: &[ProjectFile], pcb: &str, sch: Option<&str>, bom_csv: Option<&str>, step: bool, dest: &Path) -> Result<ExportSummary, String> {
+    let (pcb_rel, sch_rel) = check_export_args(files, pcb, &sch.map(String::from))?;
+    if !dest.is_absolute() || !dest.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip")) || !dest.parent().is_some_and(Path::is_dir) {
+        return Err(format!("{}: pick a .zip file in an existing folder", dest.display()));
+    }
+    // Only a plain file may be replaced: not a directory, a device or a link to somewhere else.
+    if let Ok(m) = std::fs::symlink_metadata(dest) {
+        if !m.is_file() {
+            return Err(format!("{}: not a regular file", dest.display()));
+        }
+    }
+    let cli = cli_of(program)?;
+    let work = Scratch::with_files(files)?;
+    let mut warnings = Vec::new();
+    fab_core(&cli, &work, &pcb_rel.to_string_lossy(), true)?;
+    let dir = work.dir();
+    if let Some(csv) = bom_csv {
+        std::fs::write(dir.join("out/assembly/bom.csv"), csv).map_err(|e| e.to_string())?;
+    }
+    if let Some(s) = &sch_rel {
+        std::fs::create_dir_all(dir.join("out/documentation")).map_err(|e| e.to_string())?;
+        if let Err(e) = run_cli(&cli, &["sch", "export", "pdf", "-o", "out/documentation/schematic.pdf", &s.to_string_lossy()], dir, CLI_TIMEOUT) {
+            warnings.push(format!("Schematic PDF: {e}"));
+        }
+    }
+    if step {
+        std::fs::create_dir_all(dir.join("out/3d")).map_err(|e| e.to_string())?;
+        let name = pcb_rel.file_stem().and_then(|n| n.to_str()).unwrap_or("board");
+        let target = format!("out/3d/{name}.step");
+        if let Err(e) = run_cli(&cli, &["pcb", "export", "step", "--force", "--subst-models", "-o", &target, &pcb_rel.to_string_lossy()], dir, STEP_TIMEOUT) {
+            warnings.push(format!("STEP model: {e}"));
+        }
+    }
+    let entries = walk_files(&dir.join("out"));
+    static PART: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    // A unique name, created exclusively: two exports to the same file can't write the same partial.
+    let partial = dest.with_extension(format!("zip.{}-{}.part", std::process::id(), PART.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+    let sizes = write_zip(&partial, &entries).inspect_err(|_| {
+        let _ = std::fs::remove_file(&partial);
+    })?;
+    std::fs::rename(&partial, dest).map_err(|e| {
+        let _ = std::fs::remove_file(&partial);
+        format!("{}: {e}", dest.display())
+    })?;
+    Ok(ExportSummary { files: entries.iter().zip(sizes).map(|((path, _), size)| PackageFile { path: path.clone(), size }).collect(), warnings })
 }
 
 /// STEP exports load every 3D model: longer than a plot.
@@ -602,13 +644,16 @@ fn crc32(data: &[u8], mut crc: u32) -> u32 {
 fn write_zip(dest: &Path, entries: &[(String, PathBuf)]) -> Result<Vec<u64>, String> {
     use std::io::Write;
     let io = |e: std::io::Error| e.to_string();
-    let mut out = std::io::BufWriter::new(std::fs::File::create(dest).map_err(io)?);
+    let mut out = std::io::BufWriter::new(std::fs::OpenOptions::new().write(true).create_new(true).open(dest).map_err(io)?);
     let mut pos: u64 = 0;
     let mut central: Vec<u8> = Vec::new();
     let mut sizes = Vec::new();
     // 2026-01-01 00:00 in DOS time: archives are reproducible.
     let (dos_time, dos_date): (u16, u16) = (0, ((2026 - 1980) << 9) | (1 << 5) | 1);
     for (name, path) in entries {
+        if std::fs::metadata(path).map(|m| m.len()).unwrap_or(0) >= 0x4000_0000 {
+            return Err(format!("{name}: too large for the package (over 1 GB)"));
+        }
         let data = std::fs::read(path).map_err(|e| format!("{name}: {e}"))?;
         if data.len() as u64 >= 0xFFFF_FFFF || pos >= 0xFFFF_FFFF || entries.len() >= 0xFFFF {
             return Err("The package is too big for a zip file".into());
@@ -641,6 +686,10 @@ fn write_zip(dest: &Path, entries: &[(String, PathBuf)]) -> Result<Vec<u64>, Str
         central.extend_from_slice(nb);
         pos += local.len() as u64 + data.len() as u64;
         sizes.push(data.len() as u64);
+    }
+    // The central directory's offset and size are 32-bit fields: refuse a package that would wrap them.
+    if pos + central.len() as u64 >= 0xFFFF_FFFF {
+        return Err("The package is too big for a zip file".into());
     }
     out.write_all(&central).map_err(io)?;
     let mut end = Vec::new();
@@ -949,13 +998,47 @@ mod tests {
     #[test]
     fn export_refuses_bad_destinations_and_files() {
         let files = || vec![ProjectFile { path: "a.kicad_pcb".into(), text: "".into() }];
-        let run = |dest: &str, pcb: &str, sch: Option<&str>| tauri::async_runtime::block_on(kicad_export("/nonexistent".into(), files(), pcb.into(), sch.map(String::from), None, false, dest.into()));
+        let run = |dest: &str, pcb: &str, sch: Option<&str>| export_to("/nonexistent", &files(), pcb, sch, None, false, Path::new(dest));
         assert!(run("/tmp/out.zip", "b.kicad_pcb", None).unwrap_err().contains("not a .kicad_pcb"));
         assert!(run("/tmp/out.zip", "a.kicad_pcb", Some("../x.kicad_sch")).is_err());
         assert!(run("/tmp/out.zip", "a.kicad_pcb", Some("a.kicad_sch")).unwrap_err().contains("not a .kicad_sch"));
         assert!(run("relative.zip", "a.kicad_pcb", None).unwrap_err().contains("pick a .zip"));
         assert!(run("/tmp/out.txt", "a.kicad_pcb", None).unwrap_err().contains("pick a .zip"));
         assert!(run("/nonexistent-dir/out.zip", "a.kicad_pcb", None).unwrap_err().contains("pick a .zip"));
+        // A project file under out/ would be mixed into the package.
+        let mixed = vec![ProjectFile { path: "a.kicad_pcb".into(), text: "".into() }, ProjectFile { path: "out/x.kicad_pcb".into(), text: "".into() }];
+        assert!(export_to("/nonexistent", &mixed, "a.kicad_pcb", None, None, false, Path::new("/tmp/o.zip")).unwrap_err().contains("under out/"));
+    }
+
+    #[test]
+    fn export_only_replaces_regular_files() {
+        let dir = temp("dest");
+        let sub = dir.join("folder.zip");
+        std::fs::create_dir(&sub).unwrap();
+        let files = vec![ProjectFile { path: "a.kicad_pcb".into(), text: "".into() }];
+        assert!(export_to("/nonexistent", &files, "a.kicad_pcb", None, None, false, &sub).unwrap_err().contains("not a regular file"));
+        #[cfg(unix)]
+        {
+            let target = dir.join("victim.zip");
+            std::fs::write(&target, "x").unwrap();
+            let link = dir.join("link.zip");
+            std::os::unix::fs::symlink(&target, &link).unwrap();
+            assert!(export_to("/nonexistent", &files, "a.kicad_pcb", None, None, false, &link).unwrap_err().contains("not a regular file"));
+            assert_eq!(std::fs::read_to_string(&target).unwrap(), "x");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_partial_zip_is_created_exclusively() {
+        let dir = temp("part");
+        let f = dir.join("f.txt");
+        std::fs::write(&f, "x").unwrap();
+        let part = dir.join("p.zip.part");
+        std::fs::write(&part, "someone else's").unwrap();
+        assert!(write_zip(&part, &[("f.txt".into(), f)]).is_err(), "an existing partial isn't written over");
+        assert_eq!(std::fs::read_to_string(&part).unwrap(), "someone else's");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Real kicad-cli: the package of a demo, then the system's unzip lists it.
@@ -969,7 +1052,7 @@ mod tests {
         let files = || vec![read("pic_programmer.kicad_pro"), read("pic_programmer.kicad_sch"), read("pic_programmer.kicad_pcb")];
         let dir = temp("export");
         let dest = dir.join("pkg.zip");
-        let sum = tauri::async_runtime::block_on(kicad_export(kicad.clone(), files(), "pic_programmer.kicad_pcb".into(), Some("pic_programmer.kicad_sch".into()), Some("a,b\n".into()), false, dest.to_string_lossy().into())).unwrap();
+        let sum = export_to(&kicad, &files(), "pic_programmer.kicad_pcb", Some("pic_programmer.kicad_sch"), Some("a,b\n"), false, &dest).unwrap();
         println!("{sum:#?}");
         let names: Vec<&str> = sum.files.iter().map(|f| f.path.as_str()).collect();
         for want in ["drill/pic_programmer.drl", "assembly/positions.csv", "assembly/bom.csv", "documentation/schematic.pdf"] {
