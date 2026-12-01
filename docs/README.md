@@ -590,6 +590,14 @@ boards only (footprints with their value, library name and a part number field
 when the footprint has one), not schematic symbols, and only the projects the
 gallery lists for you now.
 
+Only boards of cards that have been shown are indexed: the gallery loads cards a
+page at a time, so a part on a board further down is found once you have
+scrolled to its page (a thumbnail cached by an earlier version is read again in
+the background to index it). Boards over 30 MB aren't indexed. Part numbers stay
+in the browser's local storage on this computer (`kivi-parts`, no tokens) and
+signing out doesn't clear them; they never show up in results for repositories
+the gallery doesn't list.
+
 ## Links into the viewer
 
 ```

@@ -22,7 +22,14 @@ self.onmessage = ({ data: { id, text, name } }) => {
       const head = svg.indexOf(">") + 1;
       out = `${svg.slice(0, head)}<defs><clipPath id="edge"><path d="${d}" clip-rule="evenodd"/></clipPath></defs><g clip-path="url(#edge)">${svg.slice(head, -"</svg>".length)}</g></svg>`;
     }
-    self.postMessage({ id, svg: out, w: bbox.w, h: bbox.h, parts: extractParts(pcb) });
+    // The parts are a bonus: a board that can't be indexed still gets its thumbnail.
+    let parts;
+    try {
+      parts = extractParts(pcb);
+    } catch (e) {
+      console.warn("parts:", e);
+    }
+    self.postMessage({ id, svg: out, w: bbox.w, h: bbox.h, parts });
   } catch (e) {
     self.postMessage({ id, error: String(e?.message ?? e) });
   }

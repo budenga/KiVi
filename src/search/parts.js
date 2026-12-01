@@ -28,6 +28,12 @@ export function terms(query) {
   return String(query ?? "").toLowerCase().split(/\s+/).filter(Boolean);
 }
 
+/** `t` occurs in `s` at a token boundary (start, or after a separator): "10k" is in "10k 1%" and "R_10k", not in "110k". */
+function hasToken(s, t) {
+  for (let i = s.indexOf(t); i >= 0; i = s.indexOf(t, i + 1)) if (i === 0 || /[\s_\-/:,;()+]/.test(s[i - 1])) return true;
+  return false;
+}
+
 const REF_PREFIX = /^[a-z]+$/;
 
 /**
@@ -49,13 +55,28 @@ export function scorePart(part, ts) {
     else if (REF_PREFIX.test(t) && t.length <= 2) s = 0; // one or two letters mean a reference prefix, never a substring of a name
     else if (r.startsWith(t)) s = 5;
     else if (m.startsWith(t) || v.startsWith(t)) s = 4;
-    else if (m.includes(t) || v.includes(t)) s = 3;
-    else if (name.includes(t)) s = 2;
-    else if (f.includes(t)) s = 1;
+    else if (hasToken(m, t) || hasToken(v, t)) s = 3;
+    else if (hasToken(name, t)) s = 2;
+    else if (hasToken(f, t)) s = 1;
     if (!s) return 0;
     total += s;
   }
   return total / ts.length;
+}
+
+/**
+ * HTML of the chips for a search hit (the matching parts, each linking to the board with that part selected).
+ * @param {{count: number, hits: object[]}} hit
+ * @param {string} base  the project's viewer address
+ * @param {(s: string) => string} esc  HTML escaping (attribute-safe)
+ */
+export function chipsHtml(hit, base, esc) {
+  const shown = hit.hits.slice(0, 6);
+  return (
+    `<span class="muted">${hit.count} matching part${hit.count > 1 ? "s" : ""}:</span> ` +
+    shown.map((x) => `<a class="tag part-hit" href="${esc(`${base}${base.includes("#") ? "&" : "#"}tab=pcb&sel=${encodeURIComponent(x.r)}`)}" title="${esc([x.v, x.m, x.f].filter(Boolean).join(" · "))}">${esc(x.r)}${x.v ? ` ${esc(x.v)}` : ""}</a>`).join(" ") +
+    (hit.count > shown.length ? ` <span class="muted">+${hit.count - shown.length} more</span>` : "")
+  );
 }
 
 /**

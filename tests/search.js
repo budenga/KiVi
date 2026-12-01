@@ -2,7 +2,8 @@
 //   gjs -m tests/search.js        node tests/search.js
 import { readText, kicadDemos, finish } from "./compat.js";
 import { parsePcb } from "../src/pcb/model.js";
-import { extractParts, scorePart, searchProjects, terms } from "../src/search/parts.js";
+import { chipsHtml, extractParts, scorePart, searchProjects, terms } from "../src/search/parts.js";
+import { escapeHtml } from "../src/app/ui.js";
 
 let failures = 0;
 const check = (cond, msg) => {
@@ -50,6 +51,15 @@ const P = (r, v, f, m = "") => ({ r, v, f, m });
   check(q("zzz").length === 0, "no match");
   check(q("U3")[0].score > q("soic")[0].score, "exact reference outranks a footprint hit");
   check(scorePart(P("R1", "10k", "A:B"), terms("R1")) > scorePart(P("R10", "10k", "A:B"), terms("R1")), "exact ref beats prefix");
+  // token boundaries
+  const bounds = new Map([["x", [P("R1", "110k", "A:B"), P("R2", "4.10k", "A:B")]], ["y", [P("R3", "10k 1%", "A:B"), P("R4", "R_10k", "A:B")]]]);
+  const bp = [{ key: "px", name: "x", id: "x" }, { key: "py", name: "y", id: "y" }];
+  const br = searchProjects(bp, bounds, "10k", (p) => p.id);
+  check(br.length === 1 && br[0].project.name === "y" && br[0].count === 2, "10k matches 10k 1% and R_10k but not 110k or 4.10k");
+  // hostile values stay inert in the chips
+  const evil = '"><img src=x onerror=alert(1)>';
+  const html = chipsHtml({ count: 1, hits: [P(evil, evil, evil, evil)] }, `index.html#folder=${evil}`, escapeHtml);
+  check(!/<img/.test(html) && !/"><img/.test(html) && html.includes("&lt;img") && html.includes("sel=%22%3E%3Cimg"), "hostile reference/value/footprint/base are escaped in chips");
   // only the gallery's projects are searched: an index entry whose project isn't listed never shows up
   check(q("10k").every((r) => r.project.id !== "d"), "projects not in the list are never returned");
 }
