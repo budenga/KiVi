@@ -682,6 +682,7 @@ gjs -m tests/updates.js                      # update check throttle, skip, swit
 gjs -m tests/signin-app.js                   # sign-in app choice, not-found cases
 gjs -m tests/secrets.js                      # account split between settings and the credential store
 gjs -m tests/accounts.js                     # saved accounts, one active
+gjs -m tests/generation.js                   # render guard (lists of a previous account never land)
 python3 -m unittest tests/test_update_manifest.py   # the updater's latest.json writer
 cargo test --manifest-path src-tauri/Cargo.toml --lib   # Rust: model folders, git (needs dist/web)
 tests/smoke.sh                               # pages load cleanly, viewer opens pic_programmer (~15 s)

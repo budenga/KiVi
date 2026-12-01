@@ -385,6 +385,10 @@ show to that account's, and renews its token if it has expired. **Sign out of
   adding a different one, sign in to it on github.com first, or use a private
   window. The sign-in dialog reminds you. Signing in again as an account that
   is already saved updates it instead of adding a duplicate.
+- If your sign-in app is private (Settings says so), adding an account that
+  doesn't own it ends at GitHub's "page not found" install page: before the
+  code step KiVi warns and offers **Choose another app…**. Make the app public
+  (*Any account*) or pick an app owned by that account, then add it.
 - Pushes use the active account (the Push dialog says "as *login*"). Projects
   you added (Remote project…) and local copies are yours, not an
   account's, so they stay whoever is active; one the active account can't see

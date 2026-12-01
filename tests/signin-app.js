@@ -2,7 +2,7 @@
 // explanation a missing repository gets (gjs, no network).
 //   gjs -m tests/signin-app.js
 
-import { buildCustomApps, clientIdLooksOdd, normaliseSlug, notFoundCase, pickApp, privateAppNote, privateStepNeeded } from "../src/desktop/signin-app.js";
+import { buildCustomApps, clientIdLooksOdd, normaliseSlug, notFoundCase, pickApp, needsPrivateAppWarning, privateAppNote, privateStepNeeded } from "../src/desktop/signin-app.js";
 
 let failures = 0;
 const check = (name, got, want) => {
@@ -85,6 +85,11 @@ check("private note: nothing when unknown (offline)", privateAppNote({ source: "
 check("private note: nothing without an app", privateAppNote({ source: null, isPublic: false }), "");
 check("private note: built-in app", privateAppNote({ source: "built", isPublic: false }).startsWith("KiVi's built-in app is private"), true);
 check("private note: own app says who can install it and the way out", /only the account that owns it/.test(privateAppNote({ source: "custom", isPublic: false })) && /Any account/.test(privateAppNote({ source: "entered", isPublic: false })), true);
+
+// needsPrivateAppWarning
+check("warning: adding with a private app", needsPrivateAppWarning({ adding: true, isPublic: false }), true);
+check("warning: first sign-in (the owner)", needsPrivateAppWarning({ adding: false, isPublic: false }), false);
+check("warning: public or unknown app", [needsPrivateAppWarning({ adding: true, isPublic: true }), needsPrivateAppWarning({ adding: true, isPublic: null })], [false, false]);
 
 if (failures) {
   print(`${failures} failed`);
