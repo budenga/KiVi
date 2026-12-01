@@ -2,25 +2,28 @@
 //! Windows Credential Manager, Linux Secret Service) instead of the WebView's
 //! localStorage, which anything that can read the app's data folder can read.
 //!
-//! ONE store item holds every account: service `app.kivi.desktop` (the bundle
-//! identifier), account name `accounts`, value a JSON map from the account name
-//! (`<forge>` or `<forge>:<login>`, validated) to the JSON string the page
-//! builds ({token, authToken, refreshToken}). One item means one macOS
-//! keychain prompt per update instead of one per account, and the whole map is
-//! cached in this process: it is read from the store at most once per run (all
-//! windows share it) and `secret_set` / `secret_delete` read-modify-write it
-//! under the same lock, so page loads never reach the keychain again.
+//! One store item PER ACCOUNT: service `app.kivi.desktop` (the bundle
+//! identifier), account name `<forge>` or `<forge>:<login>` (validated), value
+//! the JSON string the page builds ({token, refreshToken, same}). A write only
+//! ever touches its own item, so two KiVi processes (an installed app and a
+//! test build, or `open -n`) can't overwrite each other's accounts and one bad
+//! item can't take the others with it.
 //!
-//! Earlier versions kept one item per account (named like the map keys): they
-//! are read once when the combined item doesn't exist yet, copied into it, and
-//! deleted only after that write succeeded (if it fails they stay, nothing is
-//! lost, and they are deleted after the next successful write).
+//! Each item is read from the store at most once per run and cached in the
+//! process (all windows share it); `secret_set` / `secret_delete` update the
+//! cache. The page asks only for the ACTIVE account at start and for a saved
+//! account when the user switches to it, so after an update macOS asks once at
+//! start and once per other account on its first switch.
 //!
-//! This module never parses, logs or returns a value in an error, and
-//! `secrets-changed` carries only the account name. Everything runs on a
-//! blocking thread: the stores can prompt the user (macOS) or wait for the
-//! keyring daemon (Linux), and a slow answer is never treated as a failure
-//! here, so a pending prompt is not answered with a second read.
+//! A combined item named `accounts` (test builds only) is split into
+//! per-account items on the first read of a run and deleted only after every
+//! per-account write succeeded; if one fails it stays and is retried next run.
+//!
+//! This module never parses a value, never logs one and never puts one in an
+//! error, and `secrets-changed` carries only the account name. Everything runs
+//! on a blocking thread: the stores can prompt the user (macOS) or wait for the
+//! keyring daemon (Linux); a slow answer is not a failure here and nothing
+//! reads again while a read is pending (the lock is held).
 
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
@@ -28,16 +31,13 @@ use std::sync::Mutex;
 use tauri::{AppHandle, Emitter};
 
 const SERVICE: &str = "app.kivi.desktop";
-/// The one store item that holds every account.
+/// The combined item of test builds, migrated away from (see above).
 const COMBINED: &str = "accounts";
 /// The forges KiVi signs in to (the same ids as src/forge/*.js).
 const FORGES: &[&str] = &["github", "gitlab"];
+/// Windows Credential Manager keeps 2560 bytes per item and the keyring crate stores UTF-16: 1280 units.
+const MAX_UNITS_WINDOWS: usize = 1280;
 const MAX_VALUE: usize = 16 * 1024;
-/// Windows Credential Manager takes about 1280 UTF-16 characters per item; elsewhere the limit is generous.
-#[cfg(windows)]
-const MAX_COMBINED: usize = 1200;
-#[cfg(not(windows))]
-const MAX_COMBINED: usize = 64 * 1024;
 
 /// A credential store: the real one, or an in-memory one for tests.
 pub(crate) trait Store {
@@ -69,9 +69,14 @@ pub(crate) fn check_account(account: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Whether `value` fits an item on this OS (`windows`: UTF-16 units); a refused value stays in settings on the page side.
+pub(crate) fn fits(value: &str, windows: bool) -> bool {
+    value.len() <= MAX_VALUE && (!windows || value.encode_utf16().count() <= MAX_UNITS_WINDOWS)
+}
+
 fn check_value(value: &str) -> Result<(), String> {
-    if value.len() > MAX_VALUE {
-        return Err("value too large".into());
+    if !fits(value, cfg!(windows)) {
+        return Err("value too large for this credential store".into());
     }
     Ok(())
 }
@@ -116,109 +121,98 @@ pub struct Status {
     pub error: Option<String>,
 }
 
-/// What this process knows of the store: the accounts (once read), items of earlier versions still to delete, and the probe's answer.
+/// What this process knows of the store.
 #[derive(Default)]
 pub(crate) struct Vault {
-    map: Option<BTreeMap<String, String>>,
-    old: Vec<String>,
+    /// account name → value, or None when the store has no such item. Present = already read (or written) this run.
+    cache: HashMap<String, Option<String>>,
+    /// The combined item of test builds has been looked for (and split, if it was there).
+    checked_combined: bool,
     status: Option<Status>,
 }
 
-/// Whether the store can be reached at all: reading the combined item answers "there is one" or "there is none" without error.
-/// Writing is not probed (that would add a throwaway item); a failing write is reported by `set` and the page keeps the token in settings.
+/// Look for the combined item of test builds once per run and split it into per-account items. It is deleted only after every
+/// per-account write succeeded; otherwise it stays (retried next run) and its accounts are served from memory meanwhile.
+fn split_combined(store: &dyn Store, vault: &mut Vault) -> Result<(), String> {
+    if vault.checked_combined {
+        return Ok(());
+    }
+    let found = store.get(COMBINED)?; // a store that can't answer fails here: nothing is marked as checked
+    vault.checked_combined = true;
+    let Some(text) = found else { return Ok(()) };
+    // An unreadable combined item is left alone (and reported by nothing else): it never takes per-account items with it.
+    let Ok(map) = serde_json::from_str::<BTreeMap<String, String>>(&text) else { return Ok(()) };
+    let mut all_written = true;
+    for (name, value) in &map {
+        if check_account(name).is_err() || !fits(value, cfg!(windows)) {
+            continue; // not a name or size we'd ever write; ignored
+        }
+        // A per-account item that already exists is newer (written by a later run): keep it.
+        match store.get(name) {
+            Ok(Some(existing)) => {
+                vault.cache.insert(name.clone(), Some(existing));
+            }
+            Ok(None) => {
+                if store.set(name, value).is_ok() {
+                    vault.cache.insert(name.clone(), Some(value.clone()));
+                } else {
+                    all_written = false;
+                    vault.cache.insert(name.clone(), Some(value.clone()));
+                }
+            }
+            Err(_) => all_written = false,
+        }
+    }
+    if all_written {
+        let _ = store.delete(COMBINED);
+    }
+    Ok(())
+}
+
+/// Whether the store can be reached at all: looking for the combined item answers "there is one" or "there is none" without error.
+/// Writing isn't probed (that would add a throwaway item); a refused write is reported by `set` and the page keeps the token in settings.
 pub(crate) fn status_of(store: &dyn Store, vault: &mut Vault, backend: &str) -> Status {
     if let Some(s) = vault.status.as_ref().filter(|s| s.available) {
         return s.clone();
     }
-    let probe = store.get(COMBINED);
+    let probe = split_combined(store, vault);
     let s = Status { available: probe.is_ok(), backend: backend.into(), error: probe.err() };
     vault.status = Some(s.clone());
     s
 }
 
-fn parse_map(text: &str) -> Result<BTreeMap<String, String>, String> {
-    // The error text of a parse can quote the input: say nothing about it.
-    serde_json::from_str(text).map_err(|_| "the credential store item is unreadable".to_string())
-}
-
-/// Read the accounts from the store once. `candidates` are account names of earlier per-account items to migrate if no combined item exists.
-fn load<'a>(store: &dyn Store, vault: &'a mut Vault, candidates: &[String]) -> Result<&'a mut BTreeMap<String, String>, String> {
-    if vault.map.is_none() {
-        let map = match store.get(COMBINED)? {
-            Some(text) => parse_map(&text)?,
-            None => {
-                let mut map = BTreeMap::new();
-                for name in candidates {
-                    check_account(name)?;
-                    if let Some(v) = store.get(name)? {
-                        map.insert(name.clone(), v);
-                        vault.old.push(name.clone());
-                    }
-                }
-                map
-            }
-        };
-        vault.map = Some(map);
-        if !vault.old.is_empty() {
-            // Copy into the combined item now; a failure leaves the old items alone and is retried by the next write.
-            let _ = flush(store, vault);
-        }
-    }
-    Ok(vault.map.as_mut().expect("loaded above"))
-}
-
-/// Write the cached map as the combined item, then delete the items of earlier versions (only after the write succeeded).
-fn flush(store: &dyn Store, vault: &mut Vault) -> Result<(), String> {
-    let map = vault.map.as_ref().ok_or("not loaded")?;
-    if map.is_empty() {
-        store.delete(COMBINED)?;
-    } else {
-        let text = serde_json::to_string(map).map_err(|_| "couldn't encode the accounts".to_string())?;
-        if text.len() > MAX_COMBINED {
-            return Err("too many accounts for this credential store".into());
-        }
-        store.set(COMBINED, &text)?;
-    }
-    for name in std::mem::take(&mut vault.old) {
-        let _ = store.delete(&name); // the data is in the combined item: a leftover is harmless and is not retried
-    }
-    Ok(())
-}
-
+/// The values of `accounts` that exist. An item not read yet this run is read now (once); the rest comes from memory.
 pub(crate) fn get_many(store: &dyn Store, vault: &mut Vault, accounts: &[String]) -> Result<HashMap<String, String>, String> {
     for a in accounts {
         check_account(a)?;
     }
-    let map = load(store, vault, accounts)?;
-    Ok(accounts.iter().filter_map(|a| map.get(a).map(|v| (a.clone(), v.clone()))).collect())
+    split_combined(store, vault)?;
+    let mut out = HashMap::new();
+    for a in accounts {
+        if !vault.cache.contains_key(a) {
+            let v = store.get(a)?;
+            vault.cache.insert(a.clone(), v);
+        }
+        if let Some(Some(v)) = vault.cache.get(a) {
+            out.insert(a.clone(), v.clone());
+        }
+    }
+    Ok(out)
 }
 
+/// Write one account's item and nothing else.
 pub(crate) fn set(store: &dyn Store, vault: &mut Vault, account: &str, value: &str) -> Result<(), String> {
     check_account(account)?;
     check_value(value)?;
-    let previous = load(store, vault, &[])?.insert(account.to_string(), value.to_string());
-    if let Err(e) = flush(store, vault) {
-        // The store didn't take it: the cache must not claim it did.
-        let map = vault.map.as_mut().expect("loaded");
-        match previous {
-            Some(p) => map.insert(account.to_string(), p),
-            None => map.remove(account),
-        };
-        return Err(e);
-    }
+    store.set(account, value)?; // the cache only changes once the store took it
+    vault.cache.insert(account.to_string(), Some(value.to_string()));
     Ok(())
 }
 
 pub(crate) fn delete(store: &dyn Store, vault: &mut Vault, account: &str) -> Result<(), String> {
     check_account(account)?;
-    let previous = load(store, vault, &[])?.remove(account);
-    if previous.is_none() {
-        return Ok(());
-    }
-    if let Err(e) = flush(store, vault) {
-        vault.map.as_mut().expect("loaded").insert(account.to_string(), previous.expect("checked"));
-        return Err(e);
-    }
+    store.delete(account)?;
+    vault.cache.insert(account.to_string(), None);
     Ok(())
 }
 
@@ -232,7 +226,7 @@ fn backend() -> &'static str {
     }
 }
 
-/// Shared by every window; held across the store calls on purpose (one prompt, one read).
+/// Shared by every window; held across the store calls on purpose (one prompt, one read, never a second read while one is pending).
 static VAULT: Mutex<Option<Vault>> = Mutex::new(None);
 
 fn with_vault<T>(f: impl FnOnce(&Os, &mut Vault) -> T) -> T {
@@ -245,8 +239,8 @@ pub async fn secret_status() -> Result<Status, String> {
     tauri::async_runtime::spawn_blocking(|| with_vault(|os, v| status_of(os, v, backend()))).await.map_err(scrub)
 }
 
-/// The stored values of `accounts` that exist: account name → value. The first call reads the store (and migrates items of earlier versions
-/// named in `accounts`); later calls are answered from memory.
+/// The stored values of `accounts` that exist: account name → value. Items not read yet this run are read now; later calls are
+/// answered from memory.
 #[tauri::command]
 pub async fn secret_get_many(accounts: Vec<String>) -> Result<HashMap<String, String>, String> {
     tauri::async_runtime::spawn_blocking(move || with_vault(|os, v| get_many(os, v, &accounts))).await.map_err(scrub)?
@@ -277,8 +271,7 @@ mod tests {
     struct Mem {
         items: RefCell<HashMap<String, String>>,
         reads: Cell<usize>,
-        writes: Cell<usize>,
-        fail_set: Cell<bool>,
+        fail_set: RefCell<Vec<String>>,
     }
     impl Store for Mem {
         fn get(&self, a: &str) -> Result<Option<String>, String> {
@@ -286,10 +279,9 @@ mod tests {
             Ok(self.items.borrow().get(a).cloned())
         }
         fn set(&self, a: &str, v: &str) -> Result<(), String> {
-            if self.fail_set.get() {
+            if self.fail_set.borrow().iter().any(|n| n == a) {
                 return Err("denied".into());
             }
-            self.writes.set(self.writes.get() + 1);
             self.items.borrow_mut().insert(a.into(), v.into());
             Ok(())
         }
@@ -313,84 +305,115 @@ mod tests {
     fn names(v: &[&str]) -> Vec<String> {
         v.iter().map(|s| s.to_string()).collect()
     }
-
-    #[test]
-    fn set_get_delete_round_trip_in_one_item() {
-        let m = Mem::default();
-        let mut v = Vault::default();
-        set(&m, &mut v, "github", "{\"token\":\"t\"}").unwrap();
-        set(&m, &mut v, "gitlab:me", "{}").unwrap();
-        let got = get_many(&m, &mut v, &names(&["github", "gitlab:me", "gitlab:other"])).unwrap();
-        assert_eq!(got.len(), 2);
-        assert_eq!(got["github"], "{\"token\":\"t\"}");
-        assert_eq!(m.items.borrow().keys().collect::<Vec<_>>(), vec!["accounts"], "every account is in the one item");
-        delete(&m, &mut v, "github").unwrap();
-        delete(&m, &mut v, "github").unwrap(); // already gone is fine
-        assert!(get_many(&m, &mut v, &names(&["github"])).unwrap().is_empty());
-        delete(&m, &mut v, "gitlab:me").unwrap();
-        assert!(m.items.borrow().is_empty(), "the item goes when the last account does");
+    fn keys(m: &Mem) -> Vec<String> {
+        let mut k: Vec<String> = m.items.borrow().keys().cloned().collect();
+        k.sort();
+        k
     }
 
     #[test]
-    fn the_store_is_read_once_per_run() {
+    fn one_item_per_account_and_a_write_touches_only_its_own() {
         let m = Mem::default();
-        m.items.borrow_mut().insert(COMBINED.into(), r#"{"github":"a","github:b":"b"}"#.into());
+        let mut v = Vault::default();
+        set(&m, &mut v, "github", "{\"a\":1}").unwrap();
+        set(&m, &mut v, "github:me", "{\"b\":2}").unwrap();
+        assert_eq!(keys(&m), vec!["github", "github:me"]);
+        set(&m, &mut v, "github", "{\"a\":3}").unwrap();
+        assert_eq!(m.items.borrow()["github:me"], "{\"b\":2}", "another account's item is never rewritten");
+        delete(&m, &mut v, "github").unwrap();
+        delete(&m, &mut v, "github").unwrap(); // already gone is fine
+        assert_eq!(keys(&m), vec!["github:me"]);
+        assert!(get_many(&m, &mut v, &names(&["github"])).unwrap().is_empty());
+        assert_eq!(get_many(&m, &mut v, &names(&["github:me"])).unwrap()["github:me"], "{\"b\":2}");
+    }
+
+    #[test]
+    fn each_item_is_read_at_most_once_and_only_when_asked_for() {
+        let m = Mem::default();
+        m.items.borrow_mut().insert("github".into(), "a".into());
+        m.items.borrow_mut().insert("github:b".into(), "b".into());
         let mut v = Vault::default();
         for _ in 0..20 {
-            let got = get_many(&m, &mut v, &names(&["github", "github:b"])).unwrap();
-            assert_eq!(got["github:b"], "b");
+            assert_eq!(get_many(&m, &mut v, &names(&["github"])).unwrap()["github"], "a");
         }
-        assert_eq!(m.reads.get(), 1, "many page loads, one store read");
+        // the combined item is looked for once, plus the one account asked for
+        assert_eq!(m.reads.get(), 2);
+        assert!(!v.cache.contains_key("github:b"), "a saved account isn't read until it's needed");
+        assert_eq!(get_many(&m, &mut v, &names(&["github:b"])).unwrap()["github:b"], "b");
+        get_many(&m, &mut v, &names(&["github", "github:b"])).unwrap();
+        assert_eq!(m.reads.get(), 3, "one more read for the account switched to, none after");
         set(&m, &mut v, "github", "a2").unwrap();
         delete(&m, &mut v, "github:b").unwrap();
         assert_eq!(get_many(&m, &mut v, &names(&["github", "github:b"])).unwrap().len(), 1);
-        assert_eq!(m.reads.get(), 1, "set and delete update the cache, no more reads");
+        assert_eq!(m.reads.get(), 3, "set and delete update the cache");
     }
 
     #[test]
-    fn items_of_earlier_versions_are_migrated_then_deleted() {
+    fn a_missing_item_is_remembered_as_missing() {
         let m = Mem::default();
-        m.items.borrow_mut().insert("github".into(), "old-a".into());
-        m.items.borrow_mut().insert("github:me".into(), "old-b".into());
         let mut v = Vault::default();
-        let got = get_many(&m, &mut v, &names(&["github", "github:me", "gitlab"])).unwrap();
-        assert_eq!(got["github"], "old-a");
-        assert_eq!(got["github:me"], "old-b");
-        let items = m.items.borrow();
-        assert_eq!(items.keys().collect::<Vec<_>>(), vec!["accounts"], "the per-account items are gone");
-        assert!(items["accounts"].contains("old-a") && items["accounts"].contains("old-b"));
+        get_many(&m, &mut v, &names(&["gitlab"])).unwrap();
+        let before = m.reads.get();
+        get_many(&m, &mut v, &names(&["gitlab"])).unwrap();
+        assert_eq!(m.reads.get(), before);
     }
 
     #[test]
-    fn a_failed_migration_write_keeps_the_old_items_and_loses_nothing() {
+    fn the_combined_item_of_test_builds_is_split_then_deleted() {
         let m = Mem::default();
-        m.items.borrow_mut().insert("github".into(), "old-a".into());
-        m.fail_set.set(true);
+        m.items.borrow_mut().insert(COMBINED.into(), r#"{"github":"a","github:me":"b"}"#.into());
         let mut v = Vault::default();
         let got = get_many(&m, &mut v, &names(&["github"])).unwrap();
-        assert_eq!(got["github"], "old-a", "still served");
-        assert!(m.items.borrow().contains_key("github") && !m.items.borrow().contains_key(COMBINED), "old item untouched");
-        m.fail_set.set(false);
-        set(&m, &mut v, "gitlab", "g").unwrap(); // the next successful write carries everything and cleans up
-        let items = m.items.borrow();
-        assert_eq!(items.keys().collect::<Vec<_>>(), vec!["accounts"]);
-        assert!(items["accounts"].contains("old-a"));
+        assert_eq!(got["github"], "a");
+        assert_eq!(keys(&m), vec!["github", "github:me"], "per-account items now, the combined one is gone");
+        assert_eq!(get_many(&m, &mut v, &names(&["github:me"])).unwrap()["github:me"], "b");
     }
 
     #[test]
-    fn a_failed_write_is_not_claimed_by_the_cache() {
+    fn a_failed_split_keeps_the_combined_item_and_loses_nothing() {
+        let m = Mem::default();
+        m.items.borrow_mut().insert(COMBINED.into(), r#"{"github":"a","github:me":"b"}"#.into());
+        m.fail_set.borrow_mut().push("github:me".into());
+        let mut v = Vault::default();
+        let got = get_many(&m, &mut v, &names(&["github", "github:me"])).unwrap();
+        assert_eq!((got["github"].as_str(), got["github:me"].as_str()), ("a", "b"), "all served from memory");
+        assert!(m.items.borrow().contains_key(COMBINED), "the combined item stays for the next run");
+        assert_eq!(m.items.borrow()["github"], "a", "what could be written was");
+        // next run, with the store working again
+        m.fail_set.borrow_mut().clear();
+        let mut v2 = Vault::default();
+        assert_eq!(get_many(&m, &mut v2, &names(&["github:me"])).unwrap()["github:me"], "b");
+        assert_eq!(keys(&m), vec!["github", "github:me"]);
+    }
+
+    #[test]
+    fn a_per_account_item_newer_than_the_combined_one_wins() {
+        let m = Mem::default();
+        m.items.borrow_mut().insert(COMBINED.into(), r#"{"github":"old"}"#.into());
+        m.items.borrow_mut().insert("github".into(), "new".into());
+        let mut v = Vault::default();
+        assert_eq!(get_many(&m, &mut v, &names(&["github"])).unwrap()["github"], "new");
+        assert!(!m.items.borrow().contains_key(COMBINED));
+    }
+
+    #[test]
+    fn an_unreadable_combined_item_is_left_alone() {
+        let m = Mem::default();
+        m.items.borrow_mut().insert(COMBINED.into(), "not json".into());
+        m.items.borrow_mut().insert("github".into(), "a".into());
+        let mut v = Vault::default();
+        assert_eq!(get_many(&m, &mut v, &names(&["github"])).unwrap()["github"], "a");
+        assert!(m.items.borrow().contains_key(COMBINED));
+    }
+
+    #[test]
+    fn a_refused_write_is_not_claimed_by_the_cache() {
         let m = Mem::default();
         let mut v = Vault::default();
         set(&m, &mut v, "github", "one").unwrap();
-        set(&m, &mut v, "gitlab", "keep").unwrap();
-        m.fail_set.set(true);
+        m.fail_set.borrow_mut().push("github".into());
         assert!(set(&m, &mut v, "github", "two").is_err());
-        assert!(set(&m, &mut v, "github:new", "x").is_err());
-        assert!(delete(&m, &mut v, "gitlab").is_err());
-        let got = get_many(&m, &mut v, &names(&["github", "gitlab", "github:new"])).unwrap();
-        assert_eq!(got.len(), 2);
-        assert_eq!(got["gitlab"], "keep");
-        assert_eq!(got["github"], "one", "the cache still matches the store");
+        assert_eq!(get_many(&m, &mut v, &names(&["github"])).unwrap()["github"], "one", "the cache still matches the store");
     }
 
     #[test]
@@ -411,11 +434,14 @@ mod tests {
     }
 
     #[test]
-    fn oversize_values_are_refused() {
-        let m = Mem::default();
-        let mut v = Vault::default();
-        assert!(set(&m, &mut v, "github", &"x".repeat(MAX_VALUE)).is_ok());
-        assert!(set(&m, &mut v, "github", &"x".repeat(MAX_VALUE + 1)).is_err());
+    fn real_size_tokens_fit_every_store() {
+        // What the page stores for an account: the 40-character access token, the 80-character refresh token and a marker.
+        let value = format!(r#"{{"token":"ghu_{}","refreshToken":"ghr_{}","same":true}}"#, "a".repeat(36), "b".repeat(76));
+        assert!(fits(&value, true), "{} UTF-16 units against the Windows limit of {MAX_UNITS_WINDOWS}", value.encode_utf16().count());
+        assert!(value.encode_utf16().count() * 2 <= 2560, "within the 2560-byte blob of Windows Credential Manager");
+        assert!(!fits(&"x".repeat(MAX_UNITS_WINDOWS + 1), true), "an oversize value is refused on Windows");
+        assert!(fits(&"x".repeat(MAX_UNITS_WINDOWS + 1), false));
+        assert!(!fits(&"x".repeat(MAX_VALUE + 1), false));
     }
 
     #[test]
@@ -438,9 +464,5 @@ mod tests {
         let e = set(&Broken, &mut v, "github", secret).unwrap_err();
         assert!(!e.contains(secret));
         assert!(!scrub(format!("bad\nsecond line {secret}")).contains(secret));
-        let m = Mem::default();
-        m.items.borrow_mut().insert(COMBINED.into(), format!("not json {secret}"));
-        let e = get_many(&m, &mut Vault::default(), &names(&["github"])).unwrap_err();
-        assert!(!e.contains(secret), "a parse error doesn't quote the item");
     }
 }
