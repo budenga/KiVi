@@ -106,6 +106,8 @@ const commitEntry = (c) => ({
   summary: c.commit.message.split("\n")[0],
   author: c.commit.author?.name ?? c.author?.login ?? "",
   time: Date.parse(c.commit.author?.date ?? c.commit.committer?.date) / 1000,
+  // The first parent, the version a commit is compared with (null: a root commit; undefined: not reported).
+  parent: c.parents ? (c.parents[0]?.sha ?? null) : undefined,
 });
 
 /** A search hit (pull request or issue) → SearchItem. */
@@ -366,6 +368,16 @@ async function branches(owner, repo, token = null) {
 async function commits(owner, repo, ref, offset, count, token = null) {
   const page = Math.floor(offset / count) + 1;
   const batch = await request(`/repos/${owner}/${repo}/commits?sha=${encodeURIComponent(ref)}&per_page=${count}&page=${page}`, { token });
+  return batch.map(commitEntry);
+}
+
+/**
+ * The commits of `ref` that changed one file, newest first (the part history;
+ * one request per page; `offset` is a multiple of `count`).
+ */
+async function fileCommits(owner, repo, ref, path, offset, count, token = null) {
+  const page = Math.floor(offset / count) + 1;
+  const batch = await request(`/repos/${owner}/${repo}/commits?sha=${encodeURIComponent(ref)}&path=${encodeURIComponent(path)}&per_page=${count}&page=${page}`, { token });
   return batch.map(commitEntry);
 }
 
@@ -928,6 +940,7 @@ export const github = {
   tree,
   branches,
   commits,
+  fileCommits,
   compare,
   pullRequest,
   pullFiles,

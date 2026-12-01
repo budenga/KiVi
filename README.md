@@ -325,6 +325,7 @@ src/bom/model.js        the parts of a project and BOM lines (BOM tab, BOM diff;
 src/sourcing/           distributor data for the BOM: choosing, prices, cached lookup (no DOM)
 src/diff/               semantic schematic, net, board and design rule diffs, comment anchors
 src/checklist.js        review checklists: templates, the comment format, ticking (no DOM)
+src/diff/history.js     which commits changed a part or net (pure; tests/history.js)
 src/review.js           comment markers and the thread shape (review comments and
                         change requests), the same on every forge
 src/sch/                schematic model, renderer, themes
@@ -414,6 +415,7 @@ gjs -m tests/generation.js       # a list render never writes after a newer one 
 gjs -m tests/bom.js              # BOM model on the demos, BOM diff cases (also: node tests/bom.js)
 gjs -m tests/sourcing.js         # distributor data: prices at a quantity, combining providers, cost delta, cached lookup
 gjs -m tests/checklist.js        # review checklists: format, templates, GitHub/GitLab mocks (also: node)
+gjs -m tests/history.js          # part and net history (also: node tests/history.js)
 python3 -m unittest tests/test_update_manifest.py   # the updater's latest.json
 python3 -m unittest tests/test_kivi_checks.py       # the CI checks comment script
 gjs -m tests/checks.js            # ERC/DRC reports and their comparison (also: node tests/checks.js)

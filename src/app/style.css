@@ -474,3 +474,13 @@ textarea.input { resize: vertical; font-size: 12px; white-space: pre; overflow-x
 .cl-note, .cl-link { font-size: 12px; }
 .cl-pick { display: flex; flex-direction: column; gap: 6px; }
 .cl-pick select { background: var(--surface); color: inherit; border: 1px solid var(--border); border-radius: 6px; padding: 4px 6px; }
+/* Part and net history in the inspectors (src/app/history-section.js) */
+.part-history { margin-top: 14px; display: flex; flex-direction: column; gap: 6px; }
+.hist-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.hist-list li { border-left: 2px solid var(--border); padding-left: 8px; font-size: 12px; display: flex; flex-direction: column; gap: 2px; }
+.hist-head { display: flex; justify-content: space-between; gap: 8px; }
+.hist-msg { font-weight: 500; overflow-wrap: anywhere; }
+.hist-what { color: var(--muted); overflow-wrap: anywhere; }
+.hist-link { font-size: 12px; }
+.hist-foot, .hist-budget { font-size: 12px; }
+.hist-foot:empty { display: none; }

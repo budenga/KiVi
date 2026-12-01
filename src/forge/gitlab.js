@@ -113,6 +113,8 @@ const commitEntry = (c) => ({
   summary: c.title ?? c.message?.split("\n")[0] ?? "",
   author: c.author_name ?? "",
   time: Date.parse(c.authored_date ?? c.created_at) / 1000,
+  // The first parent, the version a commit is compared with (null: a root commit; undefined: not reported).
+  parent: c.parent_ids ? (c.parent_ids[0] ?? null) : undefined,
 });
 
 /** The project of an issue or merge request: its web URL is <project>/-/issues/N. */
@@ -360,6 +362,13 @@ async function branches(owner, repo, token = null) {
 async function commits(owner, repo, ref, offset, count, token = null) {
   const page = Math.floor(offset / count) + 1;
   const batch = await request(`/projects/${pid(nwoOf(owner, repo))}/repository/commits?ref_name=${encodeURIComponent(ref)}&per_page=${count}&page=${page}`, { token });
+  return batch.map(commitEntry);
+}
+
+/** The commits of `ref` that changed one file, newest first (the part history; `offset` is a multiple of `count`). */
+async function fileCommits(owner, repo, ref, path, offset, count, token = null) {
+  const page = Math.floor(offset / count) + 1;
+  const batch = await request(`/projects/${pid(nwoOf(owner, repo))}/repository/commits?ref_name=${encodeURIComponent(ref)}&path=${encodeURIComponent(path)}&per_page=${count}&page=${page}`, { token });
   return batch.map(commitEntry);
 }
 
@@ -794,6 +803,7 @@ export const gitlab = {
   tree,
   branches,
   commits,
+  fileCommits,
   compare,
   pullRequest,
   pullFiles,

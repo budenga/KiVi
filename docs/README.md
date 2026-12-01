@@ -97,6 +97,21 @@ sources (URLs, GitHub repositories and GitLab projects); the first found wins. S
 converted once and cached, so a board opens several times faster the second
 time.
 
+**History of a part or net.** The inspector of a selected part or net (schematic
+and board) has a **History** section. **Show history** lists the commits that
+changed it, newest first: who, when, the message, what changed for that part
+or net (the same wording as the visual diff, so a part's value, footprint, pads or
+a net's routing), and a link to the visual diff of that commit. It reads the
+file's own commits, compares each with the previous version of the file, and
+does 10 versions at a time (**Show more**). Nothing is requested until you press
+the button. On GitHub and GitLab each page of 30 commits is one request and each
+version of the file one more (public files come from the raw-file host); the
+section says how many requests it used and how many the next step may use.
+Versions and comparisons are kept until the page closes, so selecting the same
+part again costs nothing. A local copy asks git instead, with no limit and no
+requests. Board nets follow routing and zones (a via has no net of its own in the
+comparison); a schematic net is followed on the sheet you're on, by name.
+
 **BOM.** Grouped by value, footprint and part number fields, filterable,
 sortable, with DNP parts marked and a CSV download.
 

@@ -118,6 +118,36 @@ class App {
     else this.store.close();
   }
 
+  /**
+   * Where the inspectors' History gets its commits (see history-section.js): the
+   * forge's commits of the file, or a local copy's git log (desktop.js hands it
+   * over with `setLocalHistory`). Dropped files and plain folders have none.
+   */
+  makeHistory() {
+    const s = this.source;
+    if (s?.forge) {
+      const f = s.forge;
+      const ref = s.commit ?? s.sha ?? s.ref;
+      const at = (c) => f.source({ owner: s.owner, repo: s.repo, ref: c.sha, sha: c.sha, token: tokenFor(f) });
+      return {
+        remote: true,
+        // Signed-out GitHub reads come from the raw CDN, which has no API limit; everything else counts.
+        readCosts: () => !!tokenFor(f) || f.id !== "github",
+        fileCommits: (file, offset, count) => f.fileCommits(s.owner, s.repo, ref, file, offset, count, tokenFor(f)),
+        // A version that doesn't exist (a 404) is an absent file, not an error.
+        readAt: (c, file) => at(c).readText(file).catch((e) => (/HTTP 404/.test(e.message) ? null : Promise.reject(e))),
+        compareHref: (c) => `diff.html#${new URLSearchParams({ [f.hashKey]: `${s.owner}/${s.repo}`, commit: c.sha })}`,
+      };
+    }
+    return s && this.localHistory && s.path === this.localHistory.folder ? this.localHistory : null;
+  }
+
+  /** A local copy's git history (null: not a git copy), from desktop.js once git has said. */
+  setLocalHistory(api) {
+    this.localHistory = api;
+    if (this.source && !this.source.forge) this.history = this.makeHistory();
+  }
+
   /** A local folder's GitHub repository (null: none), from desktop.js once git has said. */
   setLocalIssues(target) {
     this.localIssues = target;
@@ -149,6 +179,7 @@ class App {
       }
       if (!projects.length) throw new Error(source.truncated ? "Repository too large to list completely; open a sub-folder URL instead" : "No KiCad project (.kicad_pro / .kicad_sch / .kicad_pcb) found");
       this.source = source;
+      this.history = this.makeHistory();
       if (!this.pr) this.showIssues(); // this repository's issues (a local copy's once desktop.js knows its repository)
       this.projects = projects;
       const sel = $("#project-select");

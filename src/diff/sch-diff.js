@@ -36,21 +36,22 @@ export function diffSchematic(a, b, ra, rb) {
   for (const [uuid, s] of sa) {
     const item = ia.get(uuid);
     if (!sb.has(uuid)) {
-      changes.push({ kind: "removed", type: "symbol", label: item?.reference ?? prop(s, "Reference"), detail: prop(s, "Value"), before: item?.bbox, power: item?.power });
+      changes.push({ kind: "removed", type: "symbol", label: item?.reference ?? prop(s, "Reference"), baseRef: item?.baseReference, detail: prop(s, "Value"), before: item?.bbox, power: item?.power });
       continue;
     }
     const t = sb.get(uuid);
     const itemB = ib.get(uuid);
     const diffs = symbolDiffs(s, t, item, itemB);
-    if (diffs.length) changes.push({ kind: "modified", type: "symbol", label: itemB?.reference ?? prop(t, "Reference"), detail: diffs.join("; "), fields: diffs, before: item?.bbox, after: itemB?.bbox, power: itemB?.power });
+    if (diffs.length) changes.push({ kind: "modified", type: "symbol", label: itemB?.reference ?? prop(t, "Reference"), baseRef: itemB?.baseReference, detail: diffs.join("; "), fields: diffs, before: item?.bbox, after: itemB?.bbox, power: itemB?.power });
     const la = s.libId === t.libId && libSymbolFor(a, s), lb = la && libSymbolFor(b, t);
     if (!lb) continue; // another library symbol is already a symbol change
     const key = `${la.name}\n${lb.name}`;
     if (!libDiffs.has(key)) libDiffs.set(key, libSymbolDiffs(la, lb));
     if (!libDiffs.get(key).length) continue;
-    if (!libChanged.has(key)) libChanged.set(key, { kind: "modified", type: "library symbol", label: t.libId, fields: libDiffs.get(key), refs: [], boxesBefore: [], boxesAfter: [] });
+    if (!libChanged.has(key)) libChanged.set(key, { kind: "modified", type: "library symbol", label: t.libId, fields: libDiffs.get(key), refs: [], baseRefs: [], boxesBefore: [], boxesAfter: [] });
     const c = libChanged.get(key);
     c.refs.push(itemB?.reference ?? prop(t, "Reference"));
+    c.baseRefs.push(itemB?.baseReference ?? prop(t, "Reference"));
     if (item?.bbox) c.boxesBefore.push(item.bbox);
     if (itemB?.bbox) c.boxesAfter.push(itemB.bbox);
   }
@@ -64,7 +65,7 @@ export function diffSchematic(a, b, ra, rb) {
   for (const [uuid, t] of sb) {
     if (sa.has(uuid)) continue;
     const item = ib.get(uuid);
-    changes.push({ kind: "added", type: "symbol", label: item?.reference ?? prop(t, "Reference"), detail: prop(t, "Value"), after: item?.bbox, power: item?.power });
+    changes.push({ kind: "added", type: "symbol", label: item?.reference ?? prop(t, "Reference"), baseRef: item?.baseReference, detail: prop(t, "Value"), after: item?.bbox, power: item?.power });
   }
 
   // ---- sheets ----

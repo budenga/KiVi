@@ -225,6 +225,7 @@ export function parseRepoInput(text, preferred = FORGES[0]) {
  * @property {(nwo: string, ref: string, token?: string|null) => Promise<{files: {path: string, sha: string, size: number}[], truncated: boolean}>} tree
  * @property {(owner: string, repo: string, token?: string|null) => Promise<{name: string}[]>} branches
  * @property {(owner: string, repo: string, ref: string, offset: number, count: number, token?: string|null) => Promise<{sha: string, summary: string, author: string, time: number}[]>} commits
+ * @property {(owner: string, repo: string, ref: string, path: string, offset: number, count: number, token?: string|null) => Promise<{sha: string, summary: string, author: string, time: number}[]>} fileCommits  the commits that changed one file
  * @property {(spec: object, token?: string|null) => Promise<Comparison>} compare
  * @property {(owner: string, repo: string, n: number, token?: string|null) => Promise<PullRequest>} pullRequest
  * @property {(owner: string, repo: string, n: number, token?: string|null, o?: {max?: number}) => Promise<ChangedFile[]>} pullFiles
