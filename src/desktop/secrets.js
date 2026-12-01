@@ -25,7 +25,7 @@ const within = (promise) =>
  * @returns {Promise<{available: boolean, error: string|null, secrets: object, strip: Function, join: Function}>}
  */
 export async function openVault({ getRaw, saveRaw, toast }) {
-  const vault = { available: false, error: null, backend: null, secrets: {}, join: (s) => withSecrets(s, vault.secrets), strip: null };
+  const vault = { available: false, error: null, secrets: {}, join: (s) => withSecrets(s, vault.secrets), strip: null };
   let status = null;
   try {
     status = await within(invoke("secret_status"));
@@ -33,7 +33,6 @@ export async function openVault({ getRaw, saveRaw, toast }) {
     status = { available: false, error: String(e) };
   }
   vault.available = !!status?.available; // the mock answers null: no store
-  vault.backend = status?.backend ?? null;
   vault.error = vault.available ? null : status?.error ?? "no credential store";
   if (!vault.available) return vault;
 

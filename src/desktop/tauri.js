@@ -4,7 +4,7 @@
 
 import { settings, saveSettings, signedInForge, toast, tokenFor } from "../app/ui.js";
 import { FORGES, forge } from "../forge/index.js";
-import { addAccount, activate, activeOf, appOf, removeAccount, removeActive } from "./accounts-logic.js";
+import { addAccount, activate, activeOf, appOf, removeActive } from "./accounts-logic.js";
 import { needsPrivateAppWarning, normaliseSlug, notFoundCase, pickApp, privateStepNeeded } from "./signin-app.js";
 
 const T = window.__TAURI__;
@@ -301,18 +301,6 @@ export function signOut(f) {
   clearTimeout(refreshTimers.get(f.id));
   clearAccountCaches();
   saveSettings(settings().accounts?.[f.id] ? removeActive(settings()) : settings());
-}
-
-/** Remove one saved or active account. Returns true when that was the active one. */
-export function removeSavedAccount(forgeId, login) {
-  const s = settings();
-  const wasActive = activeOf(s)?.forge === forgeId && (activeOf(s).login ?? "").toLowerCase() === login.toLowerCase();
-  saveSettings(removeAccount(s, forgeId, login));
-  if (wasActive) {
-    clearTimeout(refreshTimers.get(forgeId));
-    clearAccountCaches();
-  }
-  return wasActive;
 }
 
 /**
@@ -656,12 +644,7 @@ async function offerInstall(f, dlg, step, go, token) {
     step("private");
     go.textContent = "Set up my own app…";
     go.onclick = () => {
-      // The page may reload once this dialog is done (sign-in changed the account): the hint outlives that.
-      try {
-        sessionStorage.setItem(OPEN_SETTINGS_HINT, "signin-app");
-      } catch {
-        // no hint: the user opens Settings themselves
-      }
+      hintOpenSettings("signin-app"); // the page may reload once this dialog is done: the hint outlives that
       dlg.close();
     };
     dlg.querySelector("#signin-install-anyway").onclick = () => T.opener.openUrl(url);
@@ -675,6 +658,15 @@ async function offerInstall(f, dlg, step, go, token) {
 
 /** sessionStorage key: Settings section to open once the page has settled (see account.js). */
 export const OPEN_SETTINGS_HINT = "kivi.openSettings";
+
+/** Remember to open Settings at `section` once the page has settled, even across a reload (account.js reads it). */
+export function hintOpenSettings(section) {
+  try {
+    sessionStorage.setItem(OPEN_SETTINGS_HINT, section);
+  } catch {
+    // no hint: the user opens Settings themselves
+  }
+}
 
 /** Ask the header to open Settings, scrolled to a section (account.js owns the dialog). */
 export const openSettingsAt = (section) => window.dispatchEvent(new CustomEvent("kivi:open-settings", { detail: { section } }));
