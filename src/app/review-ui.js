@@ -430,7 +430,7 @@ export class ReviewPanel {
   // ---------------------------------------------------------------- canvas
 
   setMode(on) {
-    this.mode = !!on && this.enabled;
+    this.mode = !!on && this.enabled && !globalThis.__KIVI_WEB__; // never in the read-only web build
     this.modeButton.setAttribute("aria-pressed", String(this.mode));
     this.wrap.classList.toggle("commenting", this.mode);
     if (!this.mode && this.hovered) {

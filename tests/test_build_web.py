@@ -17,7 +17,7 @@ class WebBuild(unittest.TestCase):
         cls.pages = ["index.html", "diff.html", "start.html"]
 
     def test_files(self):
-        for f in self.pages + [".nojekyll", "src/web/web.js", "src/web/web.css", "src/web/start.js", "vendor", "assets"]:
+        for f in self.pages + ["src/web/flag.js", "src/web/web.js", "src/web/web.css", "src/web/start.js", "vendor", "assets"]:
             self.assertTrue((OUT / f).exists(), f)
         self.assertFalse((OUT / "inbox.html").exists(), "the home screen is desktop-only")
 

@@ -630,7 +630,12 @@ folders and linking KiCad stay in the desktop app. The page says so in a banner,
 and "sign in to comment" prompts say to use the desktop app. Models come from the
 web sources only. Each page has a Content-Security-Policy `<meta>` equal to the
 desktop app's (scripts only from the page itself, no `eval`; connections over
-HTTPS), no tokens are stored or sent, and external links use `rel="noopener"`.
+HTTPS), no tokens are stored or sent (the web build ignores any account found in
+the page origin's storage), the comment button and the `C` key are off, only
+`https://` addresses are accepted, and external links use `rel="noopener"`. A
+`<meta>` policy can't carry `frame-ancestors`, so another site can frame the viewer;
+to forbid that, serve the files with a `Content-Security-Policy: frame-ancestors 'none'`
+header (GitHub Pages doesn't let you set one).
 
 Serve the folder with any static server (`python3 -m http.server --directory
 dist/web-public`). Unauthenticated requests to GitHub are limited to 60 an hour

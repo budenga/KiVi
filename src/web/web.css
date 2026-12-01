@@ -3,7 +3,7 @@
 .web-banner strong { color: var(--text, #e6edf3); font-weight: 600; }
 .web-banner a { color: var(--accent, #f0a63b); }
 .web-banner button { margin-left: auto; }
-[data-web] #comment-mode { display: none !important; }
+[data-web] #comment-mode, [data-web] .cm-fab { display: none !important; }
 body.start { overflow: auto; }
 .start-main { max-width: 640px; margin: 48px auto; padding: 0 16px; }
 .start-main h1 { font-size: 24px; margin: 0 0 8px; }

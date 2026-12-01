@@ -41,8 +41,9 @@ def with_csp(html: str, csp: str) -> str:
 
 
 def inject(html: str, csp: str) -> str:
-    """The CSP and the web script and style."""
+    """The CSP, the web flag (a classic script, so it runs before the modules) and the web script and style."""
     html = with_csp(html, csp)
+    html = html.replace("</head>", '<script src="src/web/flag.js"></script>\n</head>', 1)
     return html.replace("</head>", '<link rel="stylesheet" href="src/web/web.css">\n<script type="module" src="src/web/web.js"></script>\n</head>', 1)
 
 
@@ -56,7 +57,6 @@ def main() -> None:
         shutil.copytree(ROOT / d, OUT / d, ignore=shutil.ignore_patterns("README.md", "*.map"))
     if WEB:
         shutil.copy2(ROOT / "src" / "web" / "start.html", OUT / "start.html")
-        (OUT / ".nojekyll").write_text("")
         csp = web_csp()
         for f in PAGES + ["start.html"]:
             page = OUT / f

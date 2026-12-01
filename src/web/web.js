@@ -13,12 +13,23 @@ banner.className = "web-banner";
 banner.innerHTML = `<strong>Read-only: public repositories.</strong> Use the <a href="https://github.com/XyleMora/KiVi/releases" target="_blank" rel="noopener">desktop app</a> for private ones and for reviews. <a href="start.html">Open another</a>`;
 document.body.prepend(banner);
 
-// "Sign in to GitHub to comment" can't work here: say what to use instead.
+// "Sign in to GitHub to comment" can't work here: the button becomes plain text
+// naming what to use instead, and the rest of the sentence stays ("… to comment
+// and resolve", "… to read and write them"). Debounced to one pass per frame.
 const fixSignInNotes = () => {
-  for (const b of document.querySelectorAll('button[data-act="signin"]')) {
-    const note = b.parentElement;
-    if (note) note.textContent = "Read-only in the web viewer: use the desktop app to comment.";
-  }
+  for (const b of document.querySelectorAll('button[data-act="signin"]')) b.replaceWith(document.createTextNode("Use the desktop app"));
 };
-new MutationObserver(fixSignInNotes).observe(document.body, { childList: true, subtree: true });
-window.addEventListener("kivi:signin", () => fixSignInNotes());
+let queued = false;
+const later = () => {
+  if (queued) return;
+  queued = true;
+  requestAnimationFrame(() => {
+    queued = false;
+    fixSignInNotes();
+  });
+};
+new MutationObserver((muts) => muts.some((m) => m.addedNodes.length) && later()).observe(document.body, { childList: true, subtree: true });
+window.addEventListener("kivi:signin", later);
+
+// No composer in the web build: the comment button stays hidden (web.css) and comment mode can't be switched on, by the button or the C key.
+document.addEventListener("keydown", (e) => e.key === "c" && !e.target.closest?.("input, textarea, select, dialog") && e.stopImmediatePropagation(), true);

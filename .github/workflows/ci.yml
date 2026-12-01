@@ -123,6 +123,7 @@ jobs:
   # it can't rot, kept as an artifact. Nothing is published by this job.
   web:
     name: Web viewer build
+    needs: [test]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -143,7 +144,7 @@ jobs:
   pages:
     name: Deploy web viewer (GitHub Pages)
     needs: [web, test]
-    if: vars.KIVI_PAGES == 'true' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v'))
+    if: vars.KIVI_PAGES == 'true' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

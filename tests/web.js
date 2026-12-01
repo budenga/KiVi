@@ -17,7 +17,21 @@ check(viewerHref("https://gitlab.com/riglol/lapod"), "index.html#gl=https%3A%2F%
 check(viewerHref("group/sub/project"), "index.html#gl=group%2Fsub%2Fproject", "group/sub/project → GitLab");
 check(viewerHref("not a repo"), null, "garbage → null");
 check(viewerHref(""), null, "empty → null");
+check(viewerHref("http://github.com/a/b"), null, "plain http → null");
 check(viewerHref("https://example.com/a/b"), null, "another host → null");
+
+// the web build never uses a token left in this origin's storage
+{
+  const store = { "kivi.settings": JSON.stringify({ accounts: { github: { token: "ghp_example_not_real", auth: null } }, schDark: true }) };
+  globalThis.localStorage = { getItem: (k) => store[k] ?? null, setItem: (k, v) => (store[k] = v) };
+  const ui = await import("../src/app/ui.js");
+  check(ui.tokenFor("github"), "ghp_example_not_real", "desktop/plain: the stored token is used");
+  globalThis.__KIVI_WEB__ = true;
+  check(ui.tokenFor("github"), null, "web build: no token");
+  check(ui.signedInForge(), null, "web build: not signed in");
+  check(ui.settings().schDark, true, "web build: other settings still read");
+  delete globalThis.__KIVI_WEB__;
+}
 
 print(failures ? `${failures} failed` : "all passed");
 finish(failures);

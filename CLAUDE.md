@@ -97,7 +97,7 @@ The build puts the desktop CSP (minus the IPC origins, plus `base-uri`,
 `object-src`, `form-action`) in a `<meta>` right after the charset and loads
 `src/web/web.js` (sets `data-web`, read-only banner, start-page redirect when the
 viewer has no hash, replaces "Sign in to …" notes, which can't work in a browser)
-and `web.css` (hides `#comment-mode`). If you change `tauri.conf.json`'s CSP the
+`web.css` (hides `#comment-mode` and `.cm-fab`) and `flag.js` (a classic script that sets `globalThis.__KIVI_WEB__` before the modules: `ui.js` then drops the stored accounts, `ReviewPanel.setMode` refuses). If you change `tauri.conf.json`'s CSP the
 web one follows (tests/test_build_web.py checks it); a new top-level page or folder
 goes in both lists of build_web.py. CI job `web` builds and uploads it; job `pages`
 deploys only when the repository variable `KIVI_PAGES` is `true` (never enabled
