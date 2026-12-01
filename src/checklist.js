@@ -16,8 +16,32 @@
 // adapters can share it.
 
 const MARKER = /<!--\s*kivi:(\{[^\n]*?"checklist"[^\n]*?\})\s*-->/;
+const MARKER_LINE = /^<!--\s*kivi:(\{[^\n]*?"checklist"[^\n]*?\})\s*-->$/;
 const FOOTER = /\n*<sub>📍 KiVi · checklist<\/sub>[ \t]*/;
-const ITEM = /^(\s*[-*] \[)([ xX])(\] )(.*)$/;
+const FOOTER_LINE = /^<sub>📍 KiVi · checklist<\/sub>$/;
+// "- [ ] x", "* [x] x", "+ [ ] x", "1. [ ] x" (any spaces or tabs after the bullet), as GitHub and GitLab render them.
+const ITEM = /^(\s*(?:[-*+]|\d+[.)])[ \t]+\[)([ xX])(\][ \t]*)(.*)$/;
+const HRULE = /^\s*([-*_])(?:\s*\1){2,}\s*$/;
+
+/** For each line of `lines`: whether it is inside (or is the fence of) a fenced code block. */
+function fenced(lines) {
+  let open = null;
+  return lines.map((l) => {
+    const m = /^\s{0,3}(`{3,}|~{3,})/.exec(l);
+    if (open) {
+      if (m && m[1][0] === open[0] && m[1].length >= open.length) open = null;
+      return true;
+    }
+    if (m) {
+      open = m[1];
+      return true;
+    }
+    return false;
+  });
+}
+
+/** Markdown task syntax and HTML comment markers in repository template text are made inert. */
+const inert = (s) => String(s).replace(/<!--/g, "&lt;!--").replace(/-->/g, "--&gt;");
 
 /** Where repositories keep their own templates. */
 export const TEMPLATE_DIR = ".kivi/checklists";
@@ -172,14 +196,17 @@ export function parseTemplate(id, text) {
   let title = null;
   const sections = [];
   let cur = { items: [] };
-  for (const raw of String(text ?? "").replace(/\r\n/g, "\n").split("\n")) {
+  const all = String(text ?? "").replace(/\r\n/g, "\n").split("\n");
+  const inFence = fenced(all);
+  for (const [n, raw] of all.entries()) {
     const line = raw.trimEnd();
     let m;
-    if ((m = /^#\s+(.+)$/.exec(line)) && title === null) title = m[1].trim();
+    if (inFence[n] || HRULE.test(line)) continue;
+    if ((m = /^#\s+(.+)$/.exec(line)) && title === null) title = inert(m[1].trim());
     else if ((m = /^#{2,6}\s+(.+)$/.exec(line))) {
       if (cur.items.length) sections.push(cur);
-      cur = { title: m[1].trim(), items: [] };
-    } else if ((m = /^\s*[-*]\s+(?:\[[ xX]\]\s+)?(.+)$/.exec(line))) cur.items.push(m[1].trim());
+      cur = { title: inert(m[1].trim()), items: [] };
+    } else if ((m = /^\s*[-*]\s+(?:\[[ xX]\]\s+)?(.+)$/.exec(line))) cur.items.push(inert(m[1].trim()));
   }
   if (cur.items.length) sections.push(cur);
   if (!sections.length) return null;
@@ -192,10 +219,21 @@ export function encodeChecklist(t) {
   return `${templateMarkdown(t)}\n\n<sub>📍 KiVi · checklist</sub>\n<!-- kivi:${json} -->`;
 }
 
+/** Whether a comment body is a real KiVi checklist: the marker is in place and there is at least one task item. */
+export function isChecklist(body) {
+  const d = decodeChecklist(body);
+  return !!d && d.total > 0;
+}
+
 /** Whether a comment body is a KiVi checklist, and which template it came from. */
 export function checklistId(body) {
-  const m = MARKER.exec(String(body ?? ""));
-  if (!m) return null;
+  // The marker is the last line, right after KiVi's footer, and not inside a code block:
+  // a comment that merely mentions or quotes it is not a checklist.
+  const lines = String(body ?? "").replace(/\r\n/g, "\n").split("\n");
+  while (lines.length && !lines.at(-1).trim()) lines.pop();
+  if (lines.length < 2 || fenced(lines).at(-1)) return null;
+  const m = MARKER_LINE.exec(lines.at(-1).trim());
+  if (!m || !FOOTER_LINE.test(lines.at(-2).trim())) return null;
   try {
     const j = JSON.parse(m[1]);
     return typeof j.checklist === "string" && j.checklist ? j.checklist : null;
@@ -213,9 +251,11 @@ export function decodeChecklist(body) {
   if (id === null) return null;
   const lines = String(body).replace(/\r\n/g, "\n").split("\n");
   const items = [];
+  const inFence = fenced(lines);
   let title = null, section = null;
   lines.forEach((l, line) => {
     let m;
+    if (inFence[line]) return;
     if ((m = ITEM.exec(l))) items.push({ text: m[4].trim(), done: m[2] !== " ", line, section });
     else if ((m = /^#{1,6}\s+(.+)$/.exec(l)) && title === null) title = m[1].replace(/ review checklist$/, "");
     else if ((m = /^\*\*(.+)\*\*$/.exec(l.trim()))) section = m[1];
@@ -237,8 +277,9 @@ export function progressText(c) {
 export function setItem(body, text, done, hint = 0) {
   const lines = String(body).replace(/\r\n/g, "\n").split("\n");
   const hits = [];
+  const inFence = fenced(lines);
   lines.forEach((l, i) => {
-    const m = ITEM.exec(l);
+    const m = !inFence[i] && ITEM.exec(l);
     if (m && m[4].trim() === text) hits.push(i);
   });
   if (!hits.length) return null;

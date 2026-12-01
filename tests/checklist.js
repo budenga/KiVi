@@ -2,7 +2,7 @@
 // ticking, and the GitHub and GitLab adapters against mocked APIs.
 //   gjs -m tests/checklist.js        node tests/checklist.js
 import { finish } from "./compat.js";
-import { BUILT_IN, encodeChecklist, decodeChecklist, checklistId, setItem, parseTemplate, templateMarkdown, progressText, visibleChecklist } from "../src/checklist.js";
+import { isChecklist, BUILT_IN, encodeChecklist, decodeChecklist, checklistId, setItem, parseTemplate, templateMarkdown, progressText, visibleChecklist } from "../src/checklist.js";
 import { decodeBody } from "../src/review.js";
 import { GitHubReviews, github } from "../src/forge/github.js";
 import { GitLabReviews, gitlab } from "../src/forge/gitlab.js";
@@ -42,11 +42,12 @@ const check = (cond, msg) => {
   b = setItem(body.replace(/\n/g, "\r\n"), t1, true, 0);
   check(decodeChecklist(b).done === 1, "CRLF body");
   // repeated text: the hint picks the nearest
-  const dup = "### X review checklist\n\n- [ ] same\n- [ ] other\n- [ ] same\n\n<!-- kivi:{\"checklist\":\"x\",\"v\":1} -->";
+  const F = "\n\n<sub>📍 KiVi · checklist</sub>\n<!-- kivi:{\"checklist\":\"x\",\"v\":1} -->";
+  const dup = "### X review checklist\n\n- [ ] same\n- [ ] other\n- [ ] same" + F;
   const dd = setItem(dup, "same", true, 4);
   check(decodeChecklist(dd).items.map((i) => i.done).join() === "false,false,true", "duplicate items: nearest to the hint");
   // `*` bullets and capital X also count
-  check(decodeChecklist("- [X] a\n* [ ] b\n<!-- kivi:{\"checklist\":\"x\",\"v\":1} -->").done === 1, "[X] and * bullets");
+  check(decodeChecklist("- [X] a\n* [ ] b" + F).done === 1, "[X] and * bullets");
 }
 
 // ---- repository templates ----
@@ -158,10 +159,98 @@ const check = (cond, msg) => {
   notes.find((n) => n.id === made.id).body = setItem(found.body, items[1].text, true);
   const after = await api.updateChecklist(made.id, (b) => setItem(b, items[4].text, true, items[4].line));
   check(decodeChecklist(after.body).done === 2, "GitLab: a concurrent tick is kept");
-  check(calls.at(-1).method === "PUT", "GitLab: written with PUT");
+  check(calls.some((c) => c.method === "PUT"), "GitLab: written with PUT");
   const anon = new GitLabReviews({ owner: "g/sub", repo: "p", pr: 3, token: null, fetch: fetchMock });
   check(anon.canWrite === false, "GitLab: signed out is read-only");
-  check((await gitlab.checklistProgress("g/sub", "p", 3, null)) === null, "GitLab: signed out → no progress request");
+  check((await gitlab.checklistProgress("g/sub", "p", 3, null)) === undefined, "GitLab: signed out → no progress request");
+}
+
+// ---- review findings: marker, items, templates ----
+{
+  const F = '\n\n<sub>📍 KiVi · checklist</sub>\n<!-- kivi:{"checklist":"x","v":1} -->';
+  const M = '<!-- kivi:{"checklist":"x","v":1} -->';
+  // C1: the marker only counts as the last line after the footer, outside code
+  check(checklistId("Use `" + M + "` to mark") === null, "C1: marker in inline code is not a checklist");
+  check(checklistId("> " + M) === null && checklistId("text " + M) === null, "C1: quoted or inline marker is not a checklist");
+  check(checklistId("- [ ] a\n" + M) === null, "C1: marker without KiVi's footer is not a checklist");
+  check(checklistId("```\n- [ ] a" + F + "\n```") === null, "C1: marker inside a fence is not a checklist");
+  check(checklistId("- [ ] a" + F + "\n\n") === "x", "C1: trailing blank lines are fine");
+  check(!isChecklist("### x" + F) && isChecklist("- [ ] a" + F), "C1: a marker with 0 items is not a real checklist");
+  // C6: fences ignored, other bullets counted
+  const body = "- [ ] one\n```\n- [ ] in code\n```\n+ [x] plus\n1. [ ] numbered\n2) [x] paren\n-\t[ ] tab\n- [ ]" + F;
+  const d = decodeChecklist(body);
+  check(d.total === 6 && d.done === 2, `C6: fences skipped, + and numbered counted (${d.done}/${d.total})`);
+  check(setItem(body, "in code", true) === null, "C6: items in fences can't be ticked");
+  // C7: templates
+  const t = parseTemplate("evil", "# T\n- a <!-- kivi:{\"checklist\":\"evil\",\"v\":1} -->\n* * *\n- ok\n```\n- in fence\n```\n- b <!-- unclosed\n");
+  const posted = encodeChecklist(t);
+  check(checklistId(posted) === "evil" && !/<!--(?![^\n]*kivi:\{"checklist":"evil","v":1\} -->$)/m.test(posted.split("\n").slice(0, -1).join("\n")), "C7: marker/comment syntax in items is inert");
+  check(t.sections[0].items.join("|").includes("ok") && !t.sections[0].items.some((i) => i === "* *" || i.includes("in fence")), "C7: rules and fenced lines are not items");
+}
+
+// ---- review findings: adapters ----
+{
+  const reply = (status, data) => ({ ok: status < 300, status, json: async () => data, text: async () => JSON.stringify(data), headers: { get: () => null } });
+  const posted = encodeChecklist(BUILT_IN[0]);
+  // C1: a comment that mentions the marker comes first; the real checklist is still found
+  let comments = [{ id: 1, body: "Use `<!-- kivi:{\"checklist\":\"x\"} -->` to mark", user: { login: "x" } }, { id: 2, body: posted, user: { login: "me" } }];
+  const f1 = async (url, init = {}) => (/\/issues\/7\/comments/.test(url) ? reply(200, comments) : reply(404, {}));
+  const api = new GitHubReviews({ owner: "o", repo: "r", pr: 7, token: "t", fetch: f1 });
+  check((await api.loadChecklist())?.id === 2, "C1 GitHub: the real checklist wins over a comment that quotes the marker");
+  // newest real one
+  comments = [{ id: 3, body: posted, user: { login: "a" } }, { id: 4, body: posted, user: { login: "b" } }];
+  check((await api.loadChecklist())?.id === 4, "C1 GitHub: the newest real checklist");
+  // truncation is an error, not 'none'
+  comments = Array.from({ length: 100 }, (_, i) => ({ id: 10 + i, body: "hi", user: { login: "x" } }));
+  const f3 = async (url) => reply(200, comments);
+  let err = null;
+  await new GitHubReviews({ owner: "o", repo: "r", pr: 7, token: "t", fetch: f3 }).loadChecklist().catch((e) => (err = e));
+  check(err && /too many comments/.test(err.message), "C8 GitHub: 300 comments without a hit is an error, not 'no checklist'");
+
+  // C2: who can edit
+  const perm = (login, push) => async (url) => (/\/user$/.test(url) ? reply(200, { login }) : /\/repos\/o\/r$/.test(url) ? reply(200, { permissions: { push } }) : reply(404, {}));
+  const mk = (login, push, token = "t") => new GitHubReviews({ owner: "o", repo: "r", pr: 7, token, fetch: perm(login, push) });
+  check((await mk("Me", false).canEditChecklist({ author: "me" })) === true, "C2 GitHub: the author may tick (case-insensitive)");
+  check((await mk("other", true).canEditChecklist({ author: "me" })) === true, "C2 GitHub: write access may tick");
+  check((await mk("other", false).canEditChecklist({ author: "me" })) === false, "C2 GitHub: others may not");
+  check((await mk("me", true, null).canEditChecklist({ author: "me" })) === false, "C2 GitHub: signed out may not");
+
+  // C3: another edit lands between our write and the read-back → ours is applied again
+  let body = posted;
+  let reads = 0;
+  const items = decodeChecklist(posted).items;
+  const racy = async (url, init = {}) => {
+    const m = init.method ?? "GET";
+    if (m === "PATCH") {
+      body = JSON.parse(init.body).body;
+      return reply(200, { id: 5, body, user: { login: "me" } });
+    }
+    reads++;
+    // the first read-back shows that someone else overwrote with an older text
+    if (reads === 2) body = setItem(posted, items[1].text, true);
+    return reply(200, { id: 5, body, user: { login: "me" } });
+  };
+  const r = new GitHubReviews({ owner: "o", repo: "r", pr: 7, token: "t", fetch: racy });
+  const out = await r.updateChecklist(5, (b) => setItem(b, items[0].text, true, items[0].line));
+  const dd = decodeChecklist(body);
+  check(dd.items[0].done && dd.items[1].done && out, `C3 GitHub: ours applied again over a racing edit (${dd.done} ticked)`);
+}
+
+// ---- review findings: GitLab ----
+{
+  const reply = (status, data) => ({ ok: status < 300, status, json: async () => data, headers: { get: () => null } });
+  const posted = encodeChecklist(BUILT_IN[0]);
+  const f = async (url) => (/\/user$/.test(url) ? reply(200, { username: "me" }) : /\/projects\/g%2Fp$/.test(url) ? reply(200, { permissions: { project_access: { access_level: 30 } } }) : reply(404, {}));
+  const api = new GitLabReviews({ owner: "g", repo: "p", pr: 3, token: "t", fetch: f });
+  check((await api.canEditChecklist({ author: "me" })) === true, "C2 GitLab: the author may tick");
+  check((await api.canEditChecklist({ author: "x" })) === false, "C2 GitLab: a Developer who isn't the author may not");
+  const f2 = async (url) => (/\/user$/.test(url) ? reply(200, { username: "me" }) : reply(200, { permissions: { group_access: { access_level: 40 } } }));
+  check((await new GitLabReviews({ owner: "g", repo: "p", pr: 3, token: "t", fetch: f2 }).canEditChecklist({ author: "x" })) === true, "C2 GitLab: a Maintainer may tick");
+  // C4: signed out → undefined (unknown), never null ('none')
+  check((await gitlab.checklistProgress("g", "p", 3, null)) === undefined, "C4 GitLab: signed out is unknown (undefined), not 'none'");
+  const notes = [{ id: 1, system: false, body: "see `<!-- kivi:{\"checklist\":\"x\"} -->`" }, { id: 2, system: false, body: posted, author: { username: "me" } }];
+  const apiN = new GitLabReviews({ owner: "g", repo: "p", pr: 3, token: "t", fetch: async () => reply(200, notes) });
+  check((await apiN.loadChecklist())?.id === 2, "C1 GitLab: a note that quotes the marker is skipped");
 }
 
 print(failures ? `${failures} failed` : "all passed");

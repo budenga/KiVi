@@ -11,7 +11,7 @@
 
 import { COMPARED, SOURCE_FILES } from "../project.js";
 import { ISSUE_LABEL, LABEL_COLOUR, LABEL_DESCRIPTION, closingNumbers, comment, encodeBody, issueThread } from "../review.js";
-import { TEMPLATE_DIR, checklistId, decodeChecklist, parseTemplate } from "../checklist.js";
+import { TEMPLATE_DIR, decodeChecklist, isChecklist, parseTemplate } from "../checklist.js";
 
 const HOST = "gitlab.com";
 const WEB = `https://${HOST}`;
@@ -613,11 +613,26 @@ export class GitLabReviews {
   /** Change a checklist note: read again first, `edit(body)` makes the new text (null: the item is gone). */
   async updateChecklist(id, edit) {
     const path = `${this.proj}/merge_requests/${this.pr}/notes/${id}`;
-    const now = await this.request("GET", path);
-    const next = edit(now.body ?? "");
-    if (next === null) throw new Error("The checklist was edited meanwhile; reload to see it as it is now");
-    if (next === now.body) return checklistRecord(now);
-    return checklistRecord(await this.request("PUT", path, { body: next }), `${WEB}/${this.nwo}/-/merge_requests/${this.pr}#note_${id}`);
+    const url = `${WEB}/${this.nwo}/-/merge_requests/${this.pr}#note_${id}`;
+    // No precondition on edits: read back after writing and apply ours again if another edit slipped in.
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const now = await this.request("GET", path);
+      const next = edit(now.body ?? "");
+      if (next === null) throw new Error("The checklist was edited meanwhile; reload to see it as it is now");
+      if (next === now.body) return checklistRecord(now, url);
+      const saved = await this.request("PUT", path, { body: next });
+      const check = await this.request("GET", path);
+      if ((check.body ?? "") === next) return checklistRecord(saved, url);
+    }
+    throw new Error("The checklist keeps changing; try again");
+  }
+
+  /** Whether the signed-in user may edit this note: its author, or a Maintainer or above in the project (GitLab's rule as documented; not checked against a live project). */
+  async canEditChecklist(rec) {
+    if (!this.token) return false;
+    const [me, proj] = await Promise.all([this.request("GET", "/user"), this.request("GET", this.proj)]);
+    const level = Math.max(proj.permissions?.project_access?.access_level ?? 0, proj.permissions?.group_access?.access_level ?? 0);
+    return (!!rec.author && rec.author === me.username) || level >= 40;
   }
 
   /** Make the merge request close issue `n` when merged: "Closes #n" at the end of its description. */
@@ -635,7 +650,8 @@ const checklistRecord = (n, url = null) => ({ id: n.id, body: n.body ?? "", url,
 async function findChecklist(nwo, mr, token, fetchFn = null) {
   const url = `/projects/${pid(nwo)}/merge_requests/${mr}`;
   const notes = await pages(`${url}/notes?sort=asc&order_by=created_at`, token, { max: 3, fetch: fetchFn });
-  const hit = notes.find((n) => !n.system && checklistId(n.body));
+  const hit = notes.findLast((n) => !n.system && isChecklist(n.body)); // the newest real one
+  if (!hit && notes.length >= 300) throw new Error("This merge request has too many notes to look for the checklist");
   return hit ? checklistRecord(hit, `${WEB}/${nwo}/-/merge_requests/${mr}#note_${hit.id}`) : null;
 }
 
@@ -661,7 +677,7 @@ async function checklistTemplates(owner, repo, ref, token = null) {
 
 /** {done, total} of a merge request's checklist, or null. Signed out GitLab answers 401 for notes: null then. */
 async function checklistProgress(owner, repo, number, token = null) {
-  if (!token) return null;
+  if (!token) return undefined; // not asked: unknown, so the caller must not remember "none"
   const rec = await findChecklist(nwoOf(owner, repo), number, token);
   const c = rec && decodeChecklist(rec.body);
   return c ? { done: c.done, total: c.total } : null;

@@ -50,9 +50,9 @@ export class ChecklistView {
         <button class="cl-head" data-cl="toggle" aria-expanded="${this.open}"><span>${esc(d.title)} checklist</span><span class="muted">${progressText(d)}</span></button>
         <div class="cl-bar" role="progressbar" aria-valuemin="0" aria-valuemax="${d.total}" aria-valuenow="${d.done}"><span style="width:${pct}%"></span></div>
         <div class="cl-items" ${this.open ? "" : "hidden"}>${sections
-          .map((sec) => (sec.title ? `<div class="cl-section muted">${esc(sec.title)}</div>` : "") + sec.items.map(({ it, i }) => `<label class="cl-item ${it.done ? "done" : ""}"><input type="checkbox" data-i="${i}" ${it.done ? "checked" : ""} ${s.canWrite && !this.busy ? "" : "disabled"}><span>${esc(it.text)}</span></label>`).join(""))
+          .map((sec) => (sec.title ? `<div class="cl-section muted">${esc(sec.title)}</div>` : "") + sec.items.map(({ it, i }) => `<label class="cl-item ${it.done ? "done" : ""}"><input type="checkbox" data-i="${i}" ${it.done ? "checked" : ""} ${cl.canEdit && !this.busy ? "" : "disabled"}><span>${esc(it.text)}</span></label>`).join(""))
           .join("")}
-          ${!s.canWrite ? `<div class="cl-note muted">Read-only: sign in to tick items.</div>` : ""}
+          ${!s.canWrite ? `<div class="cl-note muted">Read-only: sign in to tick items.</div>` : !cl.canEdit ? `<div class="cl-note muted">Read-only: only the comment's author and people with write access can tick items.</div>` : ""}
           ${cl.url ? `<a class="cl-link muted" href="${esc(cl.url)}" target="_blank" rel="noopener">Open the comment on ${esc(s.host.name)} ↗</a>` : ""}
         </div></div>`;
     }

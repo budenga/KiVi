@@ -62,6 +62,7 @@ export class ReviewStore {
     this.threads = [];
     this.closing = new Set(); // issue numbers the pull request closes when merged
     this.changed = null; // repository paths the pull request changes (null: not known)
+    this.clSeq = 0; // numbers checklist reads and writes: the newest one wins
     this.checklist = null; // the pull request's KiVi checklist comment: {id, body, url, author, data}
     this.checklistError = null;
     this.templates = null; // built-in checklist templates, plus the repository's own once loaded
@@ -232,13 +233,16 @@ export class ReviewStore {
 
   /** The pull request's checklist comment, decoded; a failure only leaves a note (checklists are extra). */
   async readChecklist(api) {
-    this.checklistError = null;
+    if (api === this.api) this.checklistError = null;
     if (!api.loadChecklist) return null;
     try {
-      return this.withData(await api.loadChecklist());
+      const rec = this.withData(await api.loadChecklist());
+      // Who may tick it: its author, or people with write access (asked once per read, only when signed in).
+      if (rec) rec.canEdit = !!api.canWrite && !!api.canEditChecklist && (await api.canEditChecklist(rec).catch(() => false));
+      return rec;
     } catch (e) {
       console.warn(e);
-      this.checklistError = e.message;
+      if (api === this.api) this.checklistError = e.message; // a slow failure of the previous pull request says nothing here
       return null;
     }
   }
@@ -249,8 +253,10 @@ export class ReviewStore {
 
   async reloadChecklist() {
     const api = this.api;
+    const seq = ++this.clSeq;
     const cl = await this.readChecklist(api);
-    if (api === this.api) {
+    // A read that started before a newer read or a write must not put its older text back.
+    if (api === this.api && seq === this.clSeq) {
       this.checklist = cl;
       this.emit();
     }
@@ -263,10 +269,12 @@ export class ReviewStore {
     const api = this.api;
     this.templatesLoaded = api;
     try {
-      const own = await this.host.checklistTemplates(this.pr.owner, this.pr.repo, this.pr.headSha, tokenFor(this.host));
+      // A repository template never replaces a built-in one: its id gets a prefix.
+      const own = (await this.host.checklistTemplates(this.pr.owner, this.pr.repo, this.pr.headSha, tokenFor(this.host))).map((t) => ({ ...t, id: `repo:${t.id}` }));
       if (api === this.api) this.templates = [...own, ...BUILT_IN];
     } catch (e) {
       console.warn("checklist templates:", e);
+      if (this.templatesLoaded === api) this.templatesLoaded = null; // tried again the next time the picker opens
     }
   }
 
@@ -274,6 +282,7 @@ export class ReviewStore {
   async newChecklist(template) {
     if (!template) throw new Error("Pick a template");
     await this.reloadChecklist();
+    if (this.checklistError) throw new Error(`Couldn't check for an existing checklist: ${this.checklistError}`);
     if (this.checklist) return; // someone added one meanwhile
     this.checklist = this.withData(await this.api.createChecklist(encodeChecklist(template)));
     this.emit();
@@ -282,8 +291,10 @@ export class ReviewStore {
   /** Tick or untick an item: the comment is re-read first, so other ticks stay. */
   async tick(item, done) {
     const cl = this.checklist;
+    this.clSeq++; // reads in flight are older than this write
     const rec = await this.api.updateChecklist(cl.id, (body) => setItem(body, item.text, done, item.line));
-    this.checklist = this.withData({ ...cl, ...rec, url: rec.url ?? cl.url });
+    this.clSeq++;
+    this.checklist = { ...this.withData({ ...cl, ...rec, url: rec.url ?? cl.url }), canEdit: cl.canEdit };
     this.emit();
   }
 

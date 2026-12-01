@@ -135,6 +135,7 @@ async function checkChecklist(row) {
     } catch {
       return; // unknown: say nothing (never cached)
     }
+    if (p === undefined) return; // not asked (signed out): unknown, never cached as "none"
     try {
       sessionStorage.setItem(key, JSON.stringify(p ?? { none: true }));
     } catch {
@@ -146,6 +147,26 @@ async function checkChecklist(row) {
     badge.classList.toggle("done", p.done === p.total);
     badge.title = `KiVi checklist: ${p.done} of ${p.total} done`;
   }
+}
+
+/**
+ * Checklist badges, three requests at a time. Signed out on GitHub (60 requests an
+ * hour per address, shared with everything else) only the first few rows are asked.
+ */
+const SIGNED_OUT_CHECKLISTS = 5;
+let signedOutChecked = 0;
+async function checkChecklists(rows) {
+  const queue = [...rows];
+  const worker = async () => {
+    for (let row; (row = queue.shift()); ) {
+      if (!tokenFor(parseRepoKey(row.dataset.key).forge)) {
+        if (signedOutChecked >= SIGNED_OUT_CHECKLISTS) continue;
+        signedOutChecked++;
+      }
+      await checkChecklist(row).catch(() => {});
+    }
+  };
+  await Promise.all([worker(), worker(), worker()]);
 }
 
 /** Mark each row with how many KiCad files the PR changes (a few at a time; see pr-files.js). */
@@ -205,7 +226,7 @@ async function renderLists() {
     const notes = errors.map((e) => `<li class="muted">${escapeHtml(e)}</li>`).join("");
     ul.innerHTML = items.length || notes ? items.map(prRow).join("") + notes : `<li class="muted">None</li>`;
     checkKicadFiles([...ul.querySelectorAll(".pr-row")]);
-    for (const row of ul.querySelectorAll(".pr-row")) checkChecklist(row);
+    checkChecklists([...ul.querySelectorAll(".pr-row")]);
   }
 }
 
