@@ -315,6 +315,7 @@ src/forge/              code hosts: the forge interface (index.js) and one adapt
                         details, web links)
 src/sources.js          text before a patch, 3D model path resolution
 src/diff/               semantic schematic, net, board and design rule diffs, comment anchors
+src/diff/history.js     which commits changed a part or net (pure; tests/history.js)
 src/review.js           comment markers and the thread shape (review comments and
                         change requests), the same on every forge
 src/sch/                schematic model, renderer, themes
@@ -399,6 +400,7 @@ gjs -m tests/signin-app.js       # which sign-in app is used, sign-out on a chan
 gjs -m tests/secrets.js          # splitting an account between settings and the credential store
 gjs -m tests/accounts.js         # saved accounts: add, switch, remove, one active
 gjs -m tests/generation.js       # a list render never writes after a newer one started
+gjs -m tests/history.js          # part and net history (also: node tests/history.js)
 python3 -m unittest tests/test_update_manifest.py   # the updater's latest.json
 cargo test --manifest-path src-tauri/Cargo.toml --lib   # Rust side: model folders, git (needs dist/web: run tools/build_web.py once)
 

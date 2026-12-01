@@ -151,6 +151,29 @@ export function syncState(rk, folder = localCopy(rk)) {
   return syncChecks.get(k);
 }
 
+// ---- part and net history ------------------------------------------------------------
+
+/** What app/history-section.js needs for a local copy: the file's commits and the file at one of them. */
+function localHistory(folder, root, history) {
+  const prefix = folderPrefix(folder, root);
+  return {
+    folder,
+    remote: false,
+    // The branch checked out, or the commit being viewed.
+    fileCommits: async (file, offset, count) => (await invoke("git_log", { path: root, limit: offset + count, rev: history.viewing() ?? null, file: prefix + file })).slice(offset),
+    // A commit where the file doesn't exist reads as absent.
+    readAt: async (c, file) => {
+      try {
+        return new TextDecoder().decode(new Uint8Array(await invoke("git_read", { path: root, rev: c.sha, file: prefix + file })));
+      } catch {
+        return null;
+      }
+    },
+    // The first commit of a file may be the repository's first: no parent to compare with.
+    compareHref: (c, older) => (older ? `diff.html#${new URLSearchParams({ local: root, base: `${c.sha}^`, head: c.sha })}` : null),
+  };
+}
+
 // ---- the diff page's local mode -----------------------------------------------------
 
 /**
@@ -210,6 +233,8 @@ export function mountGitMenu(folder, history) {
     // Its forge repository's issues are pinned in the viewer, like on forge projects.
     const r = info?.remote;
     window.kivi?.setLocalIssues?.(r ? { folder, forge: r.forge.id, owner: r.owner, repo: r.repo, prefix: folderPrefix(folder, info.root), commit: history.viewing() ?? info.head ?? null } : null);
+    // The inspectors' History reads the file's commits from this copy's git (see app/history-section.js).
+    window.kivi?.setLocalHistory?.(info?.root ? localHistory(folder, info.root, history) : null);
     if (!info?.root) {
       setDiffButton({ title: "Visual diff needs a git repository: add the folder with + → Local project… to make it one" });
       return removeOurs();

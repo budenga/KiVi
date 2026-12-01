@@ -904,9 +904,24 @@ pub struct CommitInfo {
     author: String,
     /// Seconds since 1970.
     time: i64,
+    /// With a path filter: the file's blob at this commit (None: the commit deleted it).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    blob: Option<String>,
 }
 
-fn log(repo: &Repository, limit: usize, rev: Option<&str>) -> Result<Vec<CommitInfo>, String> {
+/// The id of `file` in a commit's tree, if it is there.
+fn blob_at(c: &git2::Commit, file: &str) -> Option<git2::Oid> {
+    c.tree().ok()?.get_path(Path::new(file)).ok().map(|e| e.id())
+}
+
+fn log(repo: &Repository, limit: usize, rev: Option<&str>, file: Option<&str>) -> Result<Vec<CommitInfo>, String> {
+    let file = file.filter(|f| !f.is_empty());
+    if let Some(f) = file {
+        // Repository paths only: no climbing out, no absolute paths.
+        if f.starts_with('/') || f.split('/').any(|p| p == "..") {
+            return Err(format!("not a repository path: {f}"));
+        }
+    }
     let start = match rev.filter(|r| !r.is_empty()) {
         Some(r) => Some(rev_tip(repo, r)?.1),
         None => repo.head().ok().and_then(|h| h.target()),
@@ -914,25 +929,41 @@ fn log(repo: &Repository, limit: usize, rev: Option<&str>) -> Result<Vec<CommitI
     let Some(head) = start else { return Ok(Vec::new()) }; // nothing committed yet
     let mut walk = repo.revwalk().map_err(|e| e.message().to_string())?;
     walk.push(head).map_err(|e| e.message().to_string())?;
-    walk.set_sorting(git2::Sort::TIME).map_err(|e| e.message().to_string())?;
+    walk.set_sorting(git2::Sort::TOPOLOGICAL | git2::Sort::TIME).map_err(|e| e.message().to_string())?;
     Ok(walk
         .flatten()
-        .take(limit)
         .filter_map(|id| repo.find_commit(id).ok())
-        .map(|c| CommitInfo {
-            sha: c.id().to_string(),
-            summary: c.summary().unwrap_or("").to_string(),
-            author: c.author().name().unwrap_or("").to_string(),
-            time: c.time().seconds(),
+        .filter_map(|c| {
+            let blob = match file {
+                None => None,
+                Some(f) => {
+                    // Changed here when it differs from every parent (a root commit has none to match).
+                    let now = blob_at(&c, f);
+                    let same_as_parent = if c.parent_count() == 0 { now.is_none() } else { c.parents().any(|p| blob_at(&p, f) == now) };
+                    if same_as_parent {
+                        return None;
+                    }
+                    now.map(|b| b.to_string())
+                }
+            };
+            Some(CommitInfo {
+                sha: c.id().to_string(),
+                summary: c.summary().unwrap_or("").to_string(),
+                author: c.author().name().unwrap_or("").to_string(),
+                time: c.time().seconds(),
+                blob,
+            })
         })
+        .take(limit)
         .collect())
 }
 
 /// The latest commits on the checked-out branch, or on `rev` (a branch or commit), newest first
-/// (the viewer's history, the visual diff's pickers).
+/// (the viewer's history, the visual diff's pickers). With `file` (a path in the repository), only
+/// the commits that changed that file, each with the file's blob at that commit (part history).
 #[tauri::command]
-pub async fn git_log(path: String, limit: usize, rev: Option<String>) -> Result<Vec<CommitInfo>, String> {
-    blocking(move || log(&open(&path)?, limit, rev.as_deref())).await
+pub async fn git_log(path: String, limit: usize, rev: Option<String>, file: Option<String>) -> Result<Vec<CommitInfo>, String> {
+    blocking(move || log(&open(&path)?, limit, rev.as_deref(), file.as_deref())).await
 }
 
 // ---- linking a local project to a forge -------------------------------------------
@@ -1472,7 +1503,7 @@ mod tests {
         let second = commit(&repo, &["board/board.kicad_sch".into()], "second", ("T", "t@example.com")).unwrap();
         write(&work, "board/board.kicad_pcb", "(kicad_pcb v2)"); // uncommitted
 
-        let commits = log(&repo, 10, None).unwrap();
+        let commits = log(&repo, 10, None, None).unwrap();
         assert_eq!(commits.iter().map(|c| c.summary.as_str()).collect::<Vec<_>>(), vec!["second", "first"]);
         assert_eq!(commits[0].sha, second);
 
@@ -1495,9 +1526,39 @@ mod tests {
         assert_eq!((lc.base_ref.as_str(), lc.head_ref.as_deref(), lc.files.len()), ("origin/main", Some("main"), 1));
         assert!(local_changes(&repo, None, Some("nope")).is_err());
         // The log of another branch or commit.
-        let at = |r: &str| log(&repo, 10, Some(r)).unwrap().into_iter().map(|c| c.summary).collect::<Vec<_>>();
+        let at = |r: &str| log(&repo, 10, Some(r), None).unwrap().into_iter().map(|c| c.summary).collect::<Vec<_>>();
         assert_eq!(at("origin/main"), vec!["first"]);
         assert_eq!(at("main"), vec!["second", "first"]);
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn log_of_one_file() {
+        let (base, _bare, repo) = fixture("filelog");
+        let work = workdir(&repo).unwrap();
+        let who = ("T", "t@example.com");
+        write(&work, "board/board.kicad_sch", "(kicad_sch v2)");
+        commit(&repo, &["board/board.kicad_sch".into()], "edit the schematic", who).unwrap();
+        write(&work, "board/rules.kicad_dru", "(kicad_pcb v2)");
+        commit(&repo, &["board/rules.kicad_dru".into()], "touch another file", who).unwrap();
+        write(&work, "board/board.kicad_sch", "(kicad_sch v3)");
+        commit(&repo, &["board/board.kicad_sch".into()], "edit it again", who).unwrap();
+
+        let all = log(&repo, 10, None, None).unwrap();
+        assert_eq!(all.len(), 4);
+        assert!(all.iter().all(|c| c.blob.is_none()));
+        let of = |f: &str| log(&repo, 10, None, Some(f)).unwrap();
+        let sch = of("board/board.kicad_sch");
+        // The commit that made it, and the two edits; not the commit on the other file.
+        assert_eq!(sch.iter().map(|c| c.summary.as_str()).collect::<Vec<_>>(), vec!["edit it again", "edit the schematic", "first"]);
+        assert!(sch.iter().all(|c| c.blob.is_some()));
+        assert_ne!(sch[0].blob, sch[1].blob);
+        assert_eq!(of("board/rules.kicad_dru").len(), 1);
+        assert_eq!(of("board/missing.kicad_sch").len(), 0);
+        // The limit counts matching commits, not commits walked.
+        assert_eq!(log(&repo, 1, None, Some("board/board.kicad_sch")).unwrap().len(), 1);
+        assert!(log(&repo, 10, None, Some("../secret")).is_err());
+        assert!(log(&repo, 10, None, Some("/etc/passwd")).is_err());
         std::fs::remove_dir_all(base).unwrap();
     }
 }

@@ -11,6 +11,7 @@ import { SvgView } from "./svgview.js";
 import { MeasureTool } from "./measure.js";
 import { ReviewPanel } from "./review-ui.js";
 import { pickPcb, locatePcb } from "../diff/anchors.js";
+import { mountHistory } from "./history-section.js";
 import { $, escapeHtml, refCompare, toast } from "./ui.js";
 
 const LAYER_ALIASES = {
@@ -372,6 +373,7 @@ export class PcbTab {
       ${fp.pads.length ? `<div class="panel-title">Pads · ${fp.pads.length}</div><div class="pins">${pads}</div>` : ""}`;
     for (const b of el.querySelectorAll("[data-probe]")) b.addEventListener("click", () => this.app.crossProbe(fp.reference, b.dataset.probe));
     for (const a of el.querySelectorAll("a[data-net]")) a.addEventListener("click", () => this.highlightNet(a.dataset.net, true));
+    mountHistory(el, this.app, { kind: "part", name: fp.reference, file: "pcb" }, this.pcb.filename);
   }
 
   inspectNet(name) {
@@ -407,6 +409,7 @@ export class PcbTab {
       <div class="mono" style="font-size:12px;line-height:1.7">${pads.map((p) => `<a data-ref="${escapeHtml(p.split(".")[0])}">${escapeHtml(p)}</a>`).join(" ")}</div>`;
     for (const a of el.querySelectorAll("a[data-ref]")) a.addEventListener("click", () => this.selectReference(a.dataset.ref, true));
     for (const b of el.querySelectorAll("[data-netprobe]")) b.addEventListener("click", () => this.app.crossProbeNet(name, b.dataset.netprobe));
+    mountHistory(el, this.app, { kind: "net", name, file: "pcb" }, this.pcb.filename);
   }
 }
 

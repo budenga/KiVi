@@ -404,6 +404,25 @@ README doesn't: conventions, environment and pitfalls.
   never against GitHub. The GitHub App needs *Issues: Read and write*; ask the
   user whether it was added before assuming writes work.
 
+## Part and net history
+
+- `src/diff/history.js` (pure): `historyPage(commits, from, subject, {read, diff}, {maxPairs, exhausted})`
+  walks the commits that changed one file (newest first, so consecutive entries are
+  consecutive versions), compares each with the next older one and keeps those where
+  `relevantChanges` finds the subject: schematic parts = `symbol` (and `library symbol`
+  `refs`), board parts = `footprint`, schematic nets = `net`, board nets = `routing`,
+  `zone`, `teardrops` by name (vias carry no net in a diff line). The oldest known
+  version needs `exhausted` (else `needMore`: load the next listing page).
+- `src/app/history-section.js` `mountHistory(el, app, subject, file)` is appended by the
+  four inspectors (sch part/net, pcb part/net); `app.history` is the provider:
+  forge (main.js `makeHistory`: `forge.fileCommits` = `/commits?path=`, one request
+  per 30, `source.readText` at the commit, a 404 = file absent) or local
+  (git.js `localHistory`, given to main.js by `setLocalHistory`: `git_log` with `file`,
+  `git_read`). Nothing is requested until "Show history"; 10 versions per step; texts
+  and diffs cached in memory by blob (local) or commit SHA (forge), failures never.
+  `git_log`'s `file` filter keeps commits whose blob differs from every parent and returns
+  `blob`; revwalk order is topological then time (stable for same-second commits).
+
 ## Local copies and git
 
 - `src-tauri/src/git.rs` (git2 with "vendored-libgit2", no "https"/"ssh"
@@ -716,6 +735,7 @@ gjs -m tests/signin-app.js                   # sign-in app choice, not-found cas
 gjs -m tests/secrets.js                      # account split between settings and the credential store
 gjs -m tests/accounts.js                     # saved accounts, one active
 gjs -m tests/generation.js                   # render guard (lists of a previous account never land)
+gjs -m tests/history.js                      # part and net history (also runs under Node via tests/compat.js)
 python3 -m unittest tests/test_update_manifest.py   # the updater's latest.json writer
 cargo test --manifest-path src-tauri/Cargo.toml --lib   # Rust: model folders, git (needs dist/web)
 tests/smoke.sh                               # pages load cleanly, viewer opens pic_programmer (~15 s)

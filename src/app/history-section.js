@@ -1,0 +1,126 @@
+// "History" in the inspector of a selected part or net: the commits that
+// changed it (src/diff/history.js), loaded on demand. The app gives it a
+// provider (main.js for forge projects, desktop/git.js for local copies):
+//
+//   fileCommits(file, offset, count) → [{sha, summary, author, time, blob?}] commits that changed `file`
+//   readAt(commit, file)             → text | null   the file at that commit
+//   compareHref(commit, older)       → address of the visual diff of that commit against its parent
+//   remote                           true when listing and reading cost forge requests (shown)
+//
+// Nothing is requested until "Show history" is pressed. Versions read and
+// comparisons made are cached for the page's life, by blob SHA (local copies)
+// or commit SHA (forges), so reselecting a part costs nothing again.
+
+import { historyPage } from "../diff/history.js";
+import { parseSchematic } from "../sch/model.js";
+import { renderSchematic } from "../sch/render.js";
+import { parsePcb } from "../pcb/model.js";
+import { renderPcb } from "../pcb/render.js";
+import { diffSchematic } from "../diff/sch-diff.js";
+import { diffPcb } from "../diff/pcb-diff.js";
+import { ago, escapeHtml, toast } from "./ui.js";
+
+const PAGE = 30; // commits per listing request
+const PAIRS = 10; // versions compared per "Show more"
+const texts = new Map(); // "<file>@<key>" → Promise<string|null>
+const diffs = new Map(); // "<kind>:<new key>:<old key>" → changes
+
+const keyOf = (c) => c.blob ?? c.sha;
+
+/** Does the provider's file listing and reading cost forge requests? Then say so. */
+function costText(p, n) {
+  return p.remote ? ` · ${n} request${n === 1 ? "" : "s"} used` : "";
+}
+
+/**
+ * Add the History section to an inspector.
+ * @param {Element} el  the inspector (its content is already rendered)
+ * @param {{history?: object}} app
+ * @param {import("../diff/history.js").Subject} subject
+ * @param {string} file  the schematic sheet's or board's repository path
+ */
+export function mountHistory(el, app, subject, file) {
+  const p = app.history;
+  if (!p || !file) return;
+  const box = document.createElement("div");
+  box.className = "part-history";
+  el.appendChild(box);
+  const st = { commits: [], exhausted: false, next: 0, entries: [], used: 0, loading: false, started: false, error: null, empty: false };
+
+  const read = (c) => {
+    const k = `${file}@${keyOf(c)}`;
+    if (!texts.has(k)) {
+      st.used++;
+      texts.set(k, p.readAt(c, file).catch((e) => (texts.delete(k), Promise.reject(e)))); // a failed read is never kept
+    }
+    return texts.get(k);
+  };
+  const diff = (before, after, kind, { newer, older }) => {
+    const k = `${kind}:${keyOf(newer)}:${older ? keyOf(older) : "-"}:${file}`;
+    if (!diffs.has(k)) {
+      let changes;
+      if (kind === "sch") {
+        const a = before === null ? null : parseSchematic(before, file), b = after === null ? null : parseSchematic(after, file);
+        changes = diffSchematic(a, b, a && renderSchematic(a), b && renderSchematic(b)).changes;
+      } else {
+        const a = before === null ? null : parsePcb(before, file), b = after === null ? null : parsePcb(after, file);
+        changes = diffPcb(a, b, a && renderPcb(a, {}), b && renderPcb(b, {})).changes;
+      }
+      diffs.set(k, changes);
+    }
+    return diffs.get(k);
+  };
+
+  async function more() {
+    if (st.loading) return;
+    st.loading = true;
+    st.error = null;
+    render();
+    try {
+      for (;;) {
+        // Enough commits for this step's comparisons (each needs the next older one too).
+        while (!st.exhausted && st.commits.length < st.next + PAIRS + 1) {
+          const batch = await p.fileCommits(file, st.commits.length, PAGE);
+          st.used++;
+          st.commits.push(...batch);
+          if (batch.length < PAGE) st.exhausted = true;
+        }
+        const page = await historyPage(st.commits, st.next, subject, { read, diff }, { maxPairs: PAIRS, exhausted: st.exhausted });
+        st.entries.push(...page.entries);
+        st.next = page.next;
+        if (page.needMore) continue;
+        st.done = page.done;
+        st.empty = !st.entries.length && page.done;
+        break;
+      }
+    } catch (e) {
+      console.error(e);
+      st.error = e.message;
+      toast(e.message, true);
+    } finally {
+      st.loading = false;
+      st.started = true;
+      render();
+    }
+  }
+
+  function render() {
+    if (!st.started && !st.loading) {
+      box.innerHTML = `<div class="panel-title">History</div><div class="actions"><button class="btn" data-h="start">Show history</button></div>`;
+    } else {
+      const rows = st.entries
+        .map(({ commit, older, changes, added }) => {
+          const what = changes.map((c) => `<div class="hist-what"><span class="st st-${c.kind}">${{ added: "+", removed: "−", modified: "~" }[c.kind]}</span> ${escapeHtml(c.detail || c.type)}</div>`).join("");
+          const href = p.compareHref?.(commit, older);
+          return `<li><div class="hist-head"><span class="mono">${escapeHtml(commit.sha.slice(0, 7))}</span><span class="muted">${escapeHtml(commit.author)} · ${ago(commit.time)}</span></div><div class="hist-msg">${escapeHtml(commit.summary)}</div>${what}${href ? `<a class="hist-link" href="${escapeHtml(href)}">Visual diff${added ? " (the file's first commit)" : ""}</a>` : ""}</li>`;
+        })
+        .join("");
+      const note = st.loading ? "Reading history…" : st.error ? escapeHtml(st.error) : st.empty ? "No commit changed it in this file." : st.done ? "That is all of its history." : "";
+      box.innerHTML = `<div class="panel-title">History</div>${rows ? `<ul class="hist-list">${rows}</ul>` : ""}
+        <div class="hist-foot muted">${note}${st.entries.length || st.done ? "" : ""}${costText(p, st.used)}</div>
+        ${!st.done && !st.loading ? `<div class="actions"><button class="btn" data-h="more">${st.entries.length ? "Show more" : "Try the next commits"}</button><span class="muted hist-budget">next ${PAIRS} versions${p.remote ? `, up to ${PAIRS + 1} requests` : ""}</span></div>` : ""}`;
+    }
+    for (const b of box.querySelectorAll("[data-h]")) b.addEventListener("click", more);
+  }
+  render();
+}

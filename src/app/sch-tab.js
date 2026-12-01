@@ -7,6 +7,7 @@ import { f } from "../geom.js";
 import { SvgView } from "./svgview.js";
 import { ReviewPanel } from "./review-ui.js";
 import { pickSch, locateSch } from "../diff/anchors.js";
+import { mountHistory } from "./history-section.js";
 import { $, escapeHtml, refCompare, toast, collapsible, settings } from "./ui.js";
 
 export class SchematicTab {
@@ -300,6 +301,8 @@ export class SchematicTab {
       ${pins.length ? `<div class="panel-title">Pins</div><div class="pins">${pins.map((p) => `<a class="n" data-ref="${escapeHtml(p.ref)}">${escapeHtml(p.ref)}</a><span class="n">${escapeHtml(p.number)}</span><span>${escapeHtml(p.name && p.name !== "~" ? p.name : "")}</span>`).join("")}</div>` : ""}`;
     for (const b of el.querySelectorAll("[data-netprobe]")) b.addEventListener("click", () => this.app.crossProbeNet(boardNet, b.dataset.netprobe));
     for (const a of el.querySelectorAll("a[data-ref]")) a.addEventListener("click", () => this.selectReference(a.dataset.ref, true));
+    // Nets are compared per sheet, by name: a net without one has no history to follow.
+    if (g.name) mountHistory(el, this.app, { kind: "net", name: g.name, file: "sch" }, this.project.pages[this.pageIndex]?.file);
   }
 
   inspect(it) {
@@ -356,6 +359,7 @@ export class SchematicTab {
         ${it.pins.length ? `<div class="panel-title">Pins · ${it.pins.length}</div><div class="pins">${pins}</div>` : ""}`;
       for (const b of el.querySelectorAll("[data-probe]")) b.addEventListener("click", () => this.app.crossProbe(it.baseReference, b.dataset.probe));
       for (const a of el.querySelectorAll("a[data-net]")) a.addEventListener("click", () => this.app.crossProbeNet(a.dataset.net, "pcb"));
+      mountHistory(el, this.app, { kind: "part", name: it.baseReference, file: "sch" }, this.project.pages[this.pageIndex]?.file);
     } else if (it.kind === "sheet") {
       el.innerHTML = `
         <div class="panel-title">Hierarchical sheet</div>
