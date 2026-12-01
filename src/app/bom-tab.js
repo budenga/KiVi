@@ -1,9 +1,7 @@
 // Bill of materials built from the schematic (falls back to the board).
 
 import { $, escapeHtml, refCompare } from "./ui.js";
-import { libSymbolFor } from "../sch/model.js";
-
-const EXTRA_FIELDS = ["MPN", "Manufacturer", "Manufacturer_Part_Number", "MFR", "LCSC", "Digikey", "Mouser", "Description"];
+import { projectParts, extraColumns, groupParts, bomCsv } from "../bom/model.js";
 
 export class BomTab {
   constructor(app) {
@@ -16,10 +14,8 @@ export class BomTab {
 
   load(project) {
     this.project = project;
-    this.parts = project.pages.length ? fromSchematic(project) : fromBoard(project.pcb);
-    const present = new Set();
-    for (const p of this.parts) for (const k of Object.keys(p.fields)) present.add(k);
-    this.extra = EXTRA_FIELDS.filter((f) => present.has(f));
+    this.parts = projectParts(project);
+    this.extra = extraColumns(this.parts);
     this.renderTable();
   }
 
@@ -29,13 +25,7 @@ export class BomTab {
     if (q) parts = parts.filter((p) => [p.ref, p.value, p.footprint, ...Object.values(p.fields)].some((v) => String(v).toLowerCase().includes(q)));
     let rows;
     if ($("#bom-group").checked) {
-      const groups = new Map();
-      for (const p of parts) {
-        const key = [p.value, p.footprint, p.dnp, ...this.extra.map((f) => p.fields[f] ?? "")].join("\u0000");
-        if (!groups.has(key)) groups.set(key, { ...p, refs: [] });
-        groups.get(key).refs.push(p.ref);
-      }
-      rows = [...groups.values()].map((g) => ({ ...g, refs: g.refs.sort(refCompare) }));
+      rows = groupParts(parts, this.extra);
     } else rows = parts.map((p) => ({ ...p, refs: [p.ref] }));
     const { key, dir } = this.sort;
     const val = (r) => (key === "refs" ? r.refs[0] : key === "qty" ? r.refs.length : key in r ? r[key] : r.fields[key] ?? "");
@@ -74,10 +64,7 @@ export class BomTab {
 
   download() {
     const rows = this.rows();
-    const head = ["References", "Qty", "Value", "Footprint", ...this.extra, "DNP"];
-    const csv = [head, ...rows.map((r) => [r.refs.join(" "), r.refs.length, r.value, r.footprint, ...this.extra.map((f) => r.fields[f] ?? ""), r.dnp ? "DNP" : ""])]
-      .map((line) => line.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(","))
-      .join("\r\n");
+    const csv = bomCsv(rows, this.extra);
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
     a.download = `${this.project.name}-bom.csv`;
@@ -85,38 +72,3 @@ export class BomTab {
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }
 }
-
-/** One entry per physical part (multi-unit symbols collapse to one reference). */
-function fromSchematic(project) {
-  const parts = new Map();
-  for (const page of project.pages) {
-    const sch = page.sch;
-    for (const s of sch.symbols) {
-      const lib = libSymbolFor(sch, s);
-      if (lib?.power || !s.inBom) continue;
-      const inst = s.instances.find((i) => i.path === page.path) ?? s.instances.find((i) => i.path.replace(/^\/[^/]+/, "") === page.path.replace(/^\/[^/]+/, ""));
-      let ref = inst?.reference || s.properties.find((p) => p.name === "Reference")?.value || "?";
-      if (project.legacyInstances) ref = project.legacyInstances.get(`${page.legacyPath}/${s.uuid}`)?.reference ?? ref;
-      if (!ref || ref.startsWith("#")) continue;
-      if (parts.has(ref)) continue;
-      const fields = {};
-      for (const p of s.properties) if (!["Reference", "Value", "Footprint", "Datasheet"].includes(p.name) && p.value && p.value !== "~") fields[p.name] = p.value;
-      parts.set(ref, {
-        ref,
-        value: s.properties.find((p) => p.name === "Value")?.value ?? "",
-        footprint: (s.properties.find((p) => p.name === "Footprint")?.value ?? "").replace(/^[^:]*:/, ""),
-        dnp: s.dnp,
-        fields,
-      });
-    }
-  }
-  return [...parts.values()];
-}
-
-function fromBoard(pcb) {
-  if (!pcb) return [];
-  return pcb.footprints
-    .filter((f) => f.reference && !f.attrs.includes("exclude_from_bom") && !f.attrs.includes("board_only"))
-    .map((f) => ({ ref: f.reference, value: f.value, footprint: f.libId.replace(/^[^:]*:/, ""), dnp: f.dnp, fields: { ...f.properties } }));
-}
-

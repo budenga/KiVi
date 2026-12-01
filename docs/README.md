@@ -120,6 +120,7 @@ the left says what changed; click an item to zoom to it on both sides.
 | Routing | Tracks per net, vias |
 | Zones | Outline, net, layers, priority, clearance, pad connections, thermal reliefs, minimum width, islands, hatching; rule areas; teardrops in one line (zone fills aren't compared: they're regenerated) |
 | Board | Outline, graphics per layer, thickness, copper layers, finish, stackup, solder mask and paste settings |
+| Bill of materials | One **BOM** entry per project in the file list (added when the project's parts differ, read from all its sheets on both sides): a table of BOM lines added, removed, with the quantity change and the references that came and went, and fields changed (value, footprint, part number, manufacturer, DNP, left out of / put into the BOM). A part is the same part when its manufacturer part number matches, else when value and footprint do; renumbered references are not a removal, only "references renumbered". Click a reference to see it among the schematic or board changes |
 | Design rules | A table of `.kicad_pro` and `.kicad_dru` changes: constraints, DRC severities, netclasses and which nets they cover, custom rules. A `.kicad_pro` whose rules didn't change is left out |
 
 **Visual diff** in the viewer's project bar compares what's shown: a local
