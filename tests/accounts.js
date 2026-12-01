@@ -15,41 +15,41 @@ const acct = (login, tok, at = 1, app = { clientId: `Iv-${login}`, slug: login, 
 const logins = (s) => listAccounts(s).map((a) => `${a.forge}:${a.login}${a.active ? "*" : ""}`);
 
 // first sign-in
-let { settings: s, duplicate } = addAccount({}, "github", acct("budenga", "t1", 1));
-check("first account is active", [logins(s), duplicate], [["github:budenga*"], false]);
+let { settings: s, duplicate } = addAccount({}, "github", acct("alice", "t1", 1));
+check("first account is active", [logins(s), duplicate], [["github:alice*"], false]);
 
 // a second account: the first stays saved
 ({ settings: s, duplicate } = addAccount(s, "github", acct("work", "t2", 2)));
-check("second account active, first saved", logins(s), ["github:work*", "github:budenga"]);
+check("second account active, first saved", logins(s), ["github:work*", "github:alice"]);
 check("the active one is accounts[forge] (the shape the rest of the app reads)", s.accounts.github.token, "t2");
-check("the saved one keeps its token and app", [s.savedAccounts.github.budenga.token, s.savedAccounts.github.budenga.app.slug], ["t1", "budenga"]);
+check("the saved one keeps its token and app", [s.savedAccounts.github.alice.token, s.savedAccounts.github.alice.app.slug], ["t1", "alice"]);
 
 // another forge: the active GitHub account is parked, only one active
 ({ settings: s } = addAccount(s, "gitlab", acct("me", "t3", 3)));
-check("a different forge becomes the only active one", [Object.keys(s.accounts), logins(s)], [["gitlab"], ["gitlab:me*", "github:budenga", "github:work"]]);
+check("a different forge becomes the only active one", [Object.keys(s.accounts), logins(s)], [["gitlab"], ["gitlab:me*", "github:alice", "github:work"]]);
 check("activeOf", activeOf(s), { forge: "gitlab", login: "me" });
 
 // signing in again as a saved login updates it, no duplicate
-({ settings: s, duplicate } = addAccount(s, "github", { ...acct("Budenga", "t1b", 4) }));
-check("same login again: no duplicate (any case)", [duplicate, logins(s).sort()], [true, ["github:Budenga*", "github:work", "gitlab:me"].sort()]);
+({ settings: s, duplicate } = addAccount(s, "github", { ...acct("Alice", "t1b", 4) }));
+check("same login again: no duplicate (any case)", [duplicate, logins(s).sort()], [true, ["github:Alice*", "github:work", "gitlab:me"].sort()]);
 check("and uses the new token", s.accounts.github.token, "t1b");
 // ... and as the active one
-({ settings: s, duplicate } = addAccount(s, "github", acct("budenga", "t1c", 5)));
-check("same login as the active one replaces it", [duplicate, logins(s).sort(), s.accounts.github.token], [true, ["github:budenga*", "github:work", "gitlab:me"].sort(), "t1c"]);
+({ settings: s, duplicate } = addAccount(s, "github", acct("alice", "t1c", 5)));
+check("same login as the active one replaces it", [duplicate, logins(s).sort(), s.accounts.github.token], [true, ["github:alice*", "github:work", "gitlab:me"].sort(), "t1c"]);
 
 // switching
 s = activate(s, "github", "work");
-check("switch parks the active account", logins(s).sort(), ["github:budenga", "github:work*", "gitlab:me"].sort());
+check("switch parks the active account", logins(s).sort(), ["github:alice", "github:work*", "gitlab:me"].sort());
 check("switch makes its token the active one", s.accounts.github.token, "t2");
 check("switch to an unknown account does nothing", activate(s, "github", "nobody"), s);
-check("each account keeps its own app", [appOf(s.accounts.github, null).clientId, appOf(s.savedAccounts.github.budenga, null).clientId], ["Iv-work", "Iv-budenga"]);
+check("each account keeps its own app", [appOf(s.accounts.github, null).clientId, appOf(s.savedAccounts.github.alice, null).clientId], ["Iv-work", "Iv-alice"]);
 check("appOf: account from before apps were recorded", [appOf({ token: "x" }, { clientId: "Z" }), appOf(undefined, null)], [{ clientId: "Z" }, null]);
 
 // removing
-let r = removeAccount(s, "github", "budenga");
+let r = removeAccount(s, "github", "alice");
 check("remove a saved account", logins(r).sort(), ["github:work*", "gitlab:me"].sort());
 r = removeAccount(s, "github", "work");
-check("remove the active one: the most recently signed-in saved one is next", [activeOf(r), logins(r).length], [{ forge: "github", login: "budenga" }, 2]);
+check("remove the active one: the most recently signed-in saved one is next", [activeOf(r), logins(r).length], [{ forge: "github", login: "alice" }, 2]);
 let only = addAccount({}, "github", acct("solo", "t", 1)).settings;
 check("remove the only account: signed out", [activeOf(removeAccount(only, "github", "solo")), logins(removeAccount(only, "github", "solo"))], [null, []]);
 check("removeActive", logins(removeActive(only)), []);
@@ -62,10 +62,10 @@ check("removing nothing", logins(removeAccount(s, "github", "ghost")).length, 3)
 check("saved accounts are not signed in", Object.keys(s.accounts), ["github"]);
 
 // logins that can be credential-store names
-check("valid github logins", ["budenga", "a-b", "x1", "name_corp"].map((l) => validLogin("github", l)), [true, true, true, true]);
+check("valid github logins", ["alice", "a-b", "x1", "name_corp"].map((l) => validLogin("github", l)), [true, true, true, true]);
 check("invalid github logins", ["", "-a", "_a", "a--", "a b", "../x", "a:b", "x".repeat(40), null].map((l) => validLogin("github", l)), [false, false, false, false, false, false, false, false, false]);
 check("gitlab logins allow . and _", [validLogin("gitlab", "first.last_x"), validLogin("gitlab", "_x"), validLogin("gitlab", "a/b")], [true, true, false]);
-check("entry names", [savedKey("github", "budenga"), savedKey("gitlab", "me")], ["github:budenga", "gitlab:me"]);
+check("entry names", [savedKey("github", "alice"), savedKey("gitlab", "me")], ["github:alice", "gitlab:me"]);
 check("an invalid login isn't saved when its account is parked", logins(addAccount({ accounts: { github: acct("bad name", "t") } }, "github", acct("good", "u")).settings), ["github:good*"]);
 
 // the credential store holds saved accounts too

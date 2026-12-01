@@ -27,7 +27,7 @@ check("an item written by an earlier build (authToken) still joins", joinAccount
 }
 {
   // Real-size GitHub tokens: what is stored must fit Windows Credential Manager (2560 bytes; the keyring crate stores UTF-16).
-  const real = { token: "ghu_" + "a".repeat(36), auth: { clientId: "Iv23liJya5iBKP7blH81", token: "ghu_" + "a".repeat(36), refreshToken: "ghr_" + "b".repeat(76), expires: 1, refreshExpires: 2, signedInAt: 3 } };
+  const real = { token: "ghu_" + "a".repeat(36), auth: { clientId: "Iv23liEXAMPLE0000000", token: "ghu_" + "a".repeat(36), refreshToken: "ghr_" + "b".repeat(76), expires: 1, refreshExpires: 2, signedInAt: 3 } };
   const value = JSON.stringify(splitAccount(real).secret);
   check(`real-size tokens: ${value.length} UTF-16 units (${value.length * 2} bytes) fit 2560 bytes`, value.length * 2 <= 2560, true);
   check("the access token is in the item once", value.split(real.token).length - 1, 1);
