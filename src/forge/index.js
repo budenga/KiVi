@@ -204,6 +204,9 @@ export function parseRepoInput(text, preferred = FORGES[0]) {
  * @property {(commentId: number) => Promise<void>} remove
  * @property {() => Promise<Set<string>>} [changedFiles]       paths that take review comments
  * @property {() => Promise<Set<number>>} [closingIssues]       issues merging closes
+ * @property {() => Promise<{id: number, body: string, url: string|null, author: string|null}|null>} [loadChecklist]  the KiVi checklist comment
+ * @property {(body: string) => Promise<{id: number, body: string, url: string|null}>} [createChecklist]
+ * @property {(id: number, edit: (body: string) => string|null) => Promise<{id: number, body: string}>} [updateChecklist]  re-reads, applies `edit`, writes
  * @property {(n: number) => Promise<void>} [addClosingIssue]
  *
  * @typedef {object} Forge
@@ -229,6 +232,8 @@ export function parseRepoInput(text, preferred = FORGES[0]) {
  * @property {(filter: {label: string, assignee?: "me", author?: "me", repos?: string[]}, token?: string|null) => Promise<SearchItem[]>} searchIssues
  * @property {(o: {owner: string, repo: string, pr: number, token?: string|null}) => ReviewThreads} reviews
  * @property {(o: {owner: string, repo: string, token?: string|null}) => ReviewThreads} issues
+ * @property {(owner: string, repo: string, ref: string, token?: string|null) => Promise<{id: string, title: string, sections: object[]}[]>} checklistTemplates  the repository's own (.kivi/checklists)
+ * @property {(owner: string, repo: string, number: number, token?: string|null) => Promise<{done: number, total: number}|null>} checklistProgress
  * @property {(token: string) => Promise<{login: string, name: string|null, id: number, avatar: string, url: string}>} user
  * @property {(token: string|null) => Promise<{name: string, email: string}>} gitAuthor
  * @property {(url: string|null, px: number) => string} avatar

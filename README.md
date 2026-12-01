@@ -211,7 +211,7 @@ version and, if you can, the file. Good to know before you start:
 ## Using KiVi
 
 The [user guide](docs/README.md) covers every feature in detail:
-[Projects](docs/README.md#projects) · [Schematic, PCB and 3D](docs/README.md#schematic-pcb-and-3d) · [Visual diff](docs/README.md#visual-diff) · [Pull requests](docs/README.md#pull-requests) · [Review comments on pull requests](docs/README.md#review-comments-on-pull-requests) · [Change requests as issues](docs/README.md#change-requests-as-issues) · [Local copies, branches and pushing](docs/README.md#local-copies-branches-and-pushing) · [Linking KiCad](docs/README.md#linking-kicad) · [Updates](docs/README.md#updates) · [Signing in to GitHub and GitLab](docs/README.md#signing-in-to-github-and-gitlab) · [Your own sign-in app](docs/README.md#your-own-sign-in-app) · [Links into the viewer](docs/README.md#links-into-the-viewer) · [How the gallery stays fast](docs/README.md#how-the-gallery-stays-fast).
+[Projects](docs/README.md#projects) · [Schematic, PCB and 3D](docs/README.md#schematic-pcb-and-3d) · [Visual diff](docs/README.md#visual-diff) · [Pull requests](docs/README.md#pull-requests) · [Review comments on pull requests](docs/README.md#review-comments-on-pull-requests) · [Review checklists](docs/README.md#review-checklists) · [Change requests as issues](docs/README.md#change-requests-as-issues) · [Local copies, branches and pushing](docs/README.md#local-copies-branches-and-pushing) · [Linking KiCad](docs/README.md#linking-kicad) · [Updates](docs/README.md#updates) · [Signing in to GitHub and GitLab](docs/README.md#signing-in-to-github-and-gitlab) · [Your own sign-in app](docs/README.md#your-own-sign-in-app) · [Links into the viewer](docs/README.md#links-into-the-viewer) · [How the gallery stays fast](docs/README.md#how-the-gallery-stays-fast).
 
 ## Known limitations
 
@@ -315,6 +315,7 @@ src/forge/              code hosts: the forge interface (index.js) and one adapt
                         details, web links)
 src/sources.js          text before a patch, 3D model path resolution
 src/diff/               semantic schematic, net, board and design rule diffs, comment anchors
+src/checklist.js        review checklists: templates, the comment format, ticking (no DOM)
 src/review.js           comment markers and the thread shape (review comments and
                         change requests), the same on every forge
 src/sch/                schematic model, renderer, themes
@@ -399,6 +400,7 @@ gjs -m tests/signin-app.js       # which sign-in app is used, sign-out on a chan
 gjs -m tests/secrets.js          # splitting an account between settings and the credential store
 gjs -m tests/accounts.js         # saved accounts: add, switch, remove, one active
 gjs -m tests/generation.js       # a list render never writes after a newer one started
+gjs -m tests/checklist.js        # review checklists: format, templates, GitHub/GitLab mocks (also: node)
 python3 -m unittest tests/test_update_manifest.py   # the updater's latest.json
 cargo test --manifest-path src-tauri/Cargo.toml --lib   # Rust side: model folders, git (needs dist/web: run tools/build_web.py once)
 

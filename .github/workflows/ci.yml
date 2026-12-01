@@ -76,6 +76,7 @@ jobs:
           gjs -m tests/secrets.js
           gjs -m tests/accounts.js
           gjs -m tests/generation.js
+          gjs -m tests/checklist.js
           python3 -m unittest tests/test_update_manifest.py
 
       - name: Parse and render all KiCad demos

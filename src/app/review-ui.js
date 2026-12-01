@@ -26,6 +26,8 @@
 
 import { ISSUE_LABEL, anchorLabel, anchorKind, renderCommentText } from "../review.js";
 import { forge } from "../forge/index.js";
+import { BUILT_IN, decodeChecklist, encodeChecklist, setItem } from "../checklist.js";
+import { ChecklistView } from "./checklist-ui.js";
 import { trackPath, circlePath } from "../pcb/shapes.js";
 import { f } from "../geom.js";
 import { $, toast, collapsible, tokenFor } from "./ui.js";
@@ -60,6 +62,9 @@ export class ReviewStore {
     this.threads = [];
     this.closing = new Set(); // issue numbers the pull request closes when merged
     this.changed = null; // repository paths the pull request changes (null: not known)
+    this.checklist = null; // the pull request's KiVi checklist comment: {id, body, url, author, data}
+    this.checklistError = null;
+    this.templates = null; // built-in checklist templates, plus the repository's own once loaded
     this.listeners = new Set();
     // Pick up comments added or resolved on GitHub while this tab was in the background.
     document.addEventListener("visibilitychange", () => {
@@ -115,6 +120,8 @@ export class ReviewStore {
     this.loadedAt = 0;
     this.error = this.issueError = null;
     this.changed = null;
+    this.checklist = this.templates = null;
+    this.checklistError = null;
     this.api = f.reviews({ owner: pr.owner, repo: pr.repo, pr: pr.number, token });
     this.issueApi = f.issues({ owner: pr.owner, repo: pr.repo, token });
     this.emit();
@@ -190,13 +197,15 @@ export class ReviewStore {
         // The pull request's comments must load; its issues are extra, so their failure
         // (e.g. a GitHub App without the Issues permission) only leaves a note.
         this.issueError = null;
-        const [comments, issues, closing] = await Promise.all([
+        const [comments, issues, closing, checklist] = await Promise.all([
           api.load(),
           issueApi.load().catch((e) => (console.warn(e), (this.issueError = e.message), [])),
           api.closingIssues().catch((e) => (console.warn(e), new Set())),
+          this.readChecklist(api),
         ]);
         if (api !== this.api) return;
         this.closing = closing;
+        this.checklist = checklist;
         threads = [...comments, ...issues];
       }
       if (api !== this.api) return;
@@ -219,6 +228,63 @@ export class ReviewStore {
       this.loading = false;
     }
     if (api === this.api) this.emit();
+  }
+
+  /** The pull request's checklist comment, decoded; a failure only leaves a note (checklists are extra). */
+  async readChecklist(api) {
+    this.checklistError = null;
+    if (!api.loadChecklist) return null;
+    try {
+      return this.withData(await api.loadChecklist());
+    } catch (e) {
+      console.warn(e);
+      this.checklistError = e.message;
+      return null;
+    }
+  }
+
+  withData(rec) {
+    return rec ? { ...rec, data: decodeChecklist(rec.body) } : null;
+  }
+
+  async reloadChecklist() {
+    const api = this.api;
+    const cl = await this.readChecklist(api);
+    if (api === this.api) {
+      this.checklist = cl;
+      this.emit();
+    }
+  }
+
+  /** The templates to pick from: the built-in ones, then the repository's (`.kivi/checklists`), read once. */
+  async loadTemplates() {
+    if (this.templatesLoaded === this.api) return;
+    this.templates = [...BUILT_IN];
+    const api = this.api;
+    this.templatesLoaded = api;
+    try {
+      const own = await this.host.checklistTemplates(this.pr.owner, this.pr.repo, this.pr.headSha, tokenFor(this.host));
+      if (api === this.api) this.templates = [...own, ...BUILT_IN];
+    } catch (e) {
+      console.warn("checklist templates:", e);
+    }
+  }
+
+  /** Post a checklist from `template` (one per pull request: an existing one is read again first). */
+  async newChecklist(template) {
+    if (!template) throw new Error("Pick a template");
+    await this.reloadChecklist();
+    if (this.checklist) return; // someone added one meanwhile
+    this.checklist = this.withData(await this.api.createChecklist(encodeChecklist(template)));
+    this.emit();
+  }
+
+  /** Tick or untick an item: the comment is re-read first, so other ticks stay. */
+  async tick(item, done) {
+    const cl = this.checklist;
+    const rec = await this.api.updateChecklist(cl.id, (body) => setItem(body, item.text, done, item.line));
+    this.checklist = this.withData({ ...cl, ...rec, url: rec.url ?? cl.url });
+    this.emit();
   }
 
   /** A thread by key; a bare number is also an issue's number when showing issues (links from the home page). */
@@ -297,10 +363,11 @@ export class ReviewPanel {
     this.root.hidden = true;
     this.root.innerHTML = `
       <div class="row between">
-        ${collapsed ? `<button class="cm-head-btn" aria-label="Comments"><span class="panel-title cm-title-text">Comments</span><span class="cm-count"></span></button>` : `<div class="panel-title"><span class="cm-title-text">Comments</span> <span class="cm-count"></span></div>`}
+        ${collapsed ? `<button class="cm-head-btn" aria-label="Comments"><span class="panel-title cm-title-text">Comments</span><span class="cm-count"></span><span class="cl-progress"></span></button>` : `<div class="panel-title"><span class="cm-title-text">Comments</span> <span class="cm-count"></span><span class="cl-progress"></span></div>`}
         <button class="btn icon cm-refresh" aria-label="Reload" title="Reload"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.6-3.7M13 2.5v3h-3"/></svg></button>
       </div>
       <div class="cm-body">
+        <div class="cl-slot" hidden></div>
         <div class="seg cm-filter" role="group" aria-label="Show comments">
           <button data-cm-filter="open" aria-pressed="true">Open</button>
           <button data-cm-filter="resolved" aria-pressed="false" class="cm-resolved-label">Resolved</button>
@@ -332,6 +399,7 @@ export class ReviewPanel {
     modeButton.setAttribute("aria-pressed", "false");
     modeButton.hidden = true;
 
+    this.checklistView = new ChecklistView(this.q(".cl-slot"), this.q(".cl-progress"), store);
     this.bind();
     store.onChange(() => this.refresh());
   }

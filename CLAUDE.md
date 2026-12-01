@@ -359,6 +359,27 @@ README doesn't: conventions, environment and pitfalls.
 - New comments carry no link in their footer (just "📍 KiVi · <what>");
   `encodeBody` still accepts one.
 
+## Review checklists
+
+- `src/checklist.js` (no DOM): the format, the built-in templates (`BUILT_IN`,
+  own wording, 10–12 items each), `parseTemplate` for `.kivi/checklists/*.md`
+  (`# Title`, `## Section`, list items), `encodeChecklist`/`decodeChecklist`,
+  `setItem` (tick by item text, nearest to the line the panel last read).
+  The comment is a plain conversation comment (GitHub issue comment on the
+  PR, GitLab MR note) ending in `<!-- kivi:{"checklist":"<id>","v":1} -->`;
+  `decodeBody` (review.js) ignores it as a pin because it has no x/y.
+- Forge side (`ReviewThreads`): `loadChecklist`, `createChecklist`,
+  `updateChecklist(id, edit)` (reads the comment again, `edit(body)` returns the
+  new text or null when the item is gone, then writes; nothing is written if
+  unchanged), and per forge `checklistTemplates(owner, repo, ref, token)` and
+  `checklistProgress(owner, repo, n, token)`. Findings stop at 3 pages of 100
+  comments. GitLab signed out reads no notes (progress: null).
+- UI: `ReviewStore.checklist/templates` (loaded with the threads in PR mode; a
+  failure only leaves `checklistError`), `src/app/checklist-ui.js`
+  (`ChecklistView` in the review panel's `.cl-slot`, progress in `.cl-progress`),
+  inbox rows (`checkChecklist`, sessionStorage `kivi.checklist:…` by `updatedAt`,
+  only for PRs with comments). Tests: `tests/checklist.js` with mocked APIs.
+
 ## Change requests (GitHub issues)
 
 - The user's design: issues pinned like review comments, outside PRs, listed
@@ -716,6 +737,7 @@ gjs -m tests/signin-app.js                   # sign-in app choice, not-found cas
 gjs -m tests/secrets.js                      # account split between settings and the credential store
 gjs -m tests/accounts.js                     # saved accounts, one active
 gjs -m tests/generation.js                   # render guard (lists of a previous account never land)
+gjs -m tests/checklist.js                    # review checklists (also runs under Node via tests/compat.js)
 python3 -m unittest tests/test_update_manifest.py   # the updater's latest.json writer
 cargo test --manifest-path src-tauri/Cargo.toml --lib   # Rust: model folders, git (needs dist/web)
 tests/smoke.sh                               # pages load cleanly, viewer opens pic_programmer (~15 s)
