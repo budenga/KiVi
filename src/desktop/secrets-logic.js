@@ -6,27 +6,33 @@ import { savedKey } from "./accounts-logic.js";
 //
 // A full account (what the rest of the app sees):
 //   {token, auth: {clientId, token, refreshToken, expires, refreshExpires, signedInAt}}
-// Settings keep the same without the three tokens plus `inKeychain: true`; the
-// store keeps {token, authToken, refreshToken}.
+// Settings keep the same without the tokens plus `inKeychain: true`; the store
+// keeps {token, refreshToken, same}: `same` says auth.token is the token itself
+// (what the "pasted token" check needs) so the token isn't stored twice, which
+// keeps an item small (Windows Credential Manager: 2560 bytes, UTF-16).
+// Items written by earlier builds carry `authToken` instead of `same`: still read.
 
 /**
  * @param {object} acc  a full account
- * @returns {{meta: object, secret: {token: string, authToken: string|null, refreshToken: string|null}}}
+ * @returns {{meta: object, secret: {token: string, refreshToken: string|null, same: boolean}}}
  */
 export function splitAccount(acc) {
   const { token, auth, ...rest } = acc;
   const { token: authToken = null, refreshToken = null, ...authMeta } = auth ?? {};
   return {
     meta: { ...rest, auth: auth ? authMeta : null, inKeychain: true },
-    secret: { token, authToken, refreshToken },
+    secret: { token, refreshToken, same: authToken === token },
   };
 }
+
+/** What a stored secret says auth.token is: the token itself, or (a marker that never equals it) something else. */
+const authTokenOf = (secret) => (secret.same === undefined ? secret.authToken ?? null : secret.same ? secret.token : "(not the sign-in token)");
 
 /** The inverse of splitAccount. A secret that's missing gives an account with no token (signed out). */
 export function joinAccount(meta, secret) {
   const { inKeychain: _in, auth, ...rest } = meta;
   if (!secret?.token) return { ...rest, auth: auth ?? null };
-  return { ...rest, token: secret.token, auth: auth ? { ...auth, token: secret.authToken, refreshToken: secret.refreshToken } : null };
+  return { ...rest, token: secret.token, auth: auth ? { ...auth, token: authTokenOf(secret), refreshToken: secret.refreshToken ?? null } : null };
 }
 
 /** An account in settings that still holds its token (earlier versions, or the keychain wasn't available). */

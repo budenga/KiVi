@@ -16,8 +16,22 @@ const full = { token: "T", auth: { clientId: "Iv1", token: "T", refreshToken: "R
 const { meta, secret } = splitAccount(full);
 check("split: the tokens leave settings", JSON.stringify(meta).includes('"T"') || JSON.stringify(meta).includes('"R"'), false);
 check("split: the rest stays and is marked", meta, { auth: { clientId: "Iv1", expires: 5, refreshExpires: 9, signedInAt: 1 }, inKeychain: true });
-check("split: the secret holds all three", secret, { token: "T", authToken: "T", refreshToken: "R" });
+check("split: the secret holds the token once, the refresh token and a marker", secret, { token: "T", refreshToken: "R", same: true });
 check("join inverts split", joinAccount(meta, secret), full);
+check("an item written by an earlier build (authToken) still joins", joinAccount(meta, { token: "T", authToken: "T", refreshToken: "R" }), full);
+{
+  const pasted = { token: "P", auth: { clientId: "x", token: "T", refreshToken: null } };
+  const sp = splitAccount(pasted);
+  const back = joinAccount(sp.meta, sp.secret);
+  check("a token that isn't the sign-in's own still fails the pasted-token check", back.token !== back.auth.token, true);
+}
+{
+  // Real-size GitHub tokens: what is stored must fit Windows Credential Manager (2560 bytes; the keyring crate stores UTF-16).
+  const real = { token: "ghu_" + "a".repeat(36), auth: { clientId: "Iv23liJya5iBKP7blH81", token: "ghu_" + "a".repeat(36), refreshToken: "ghr_" + "b".repeat(76), expires: 1, refreshExpires: 2, signedInAt: 3 } };
+  const value = JSON.stringify(splitAccount(real).secret);
+  check(`real-size tokens: ${value.length} UTF-16 units (${value.length * 2} bytes) fit 2560 bytes`, value.length * 2 <= 2560, true);
+  check("the access token is in the item once", value.split(real.token).length - 1, 1);
+}
 check("join without a secret: signed out", joinAccount(meta, undefined).token, undefined);
 check("join without a secret keeps the app", joinAccount(meta, null).auth.clientId, "Iv1");
 

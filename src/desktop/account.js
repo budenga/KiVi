@@ -203,11 +203,17 @@ export function initHeader({ homeLinks = true, onAccountChange = () => location.
   const showOwn = (f) => ((ownBox(f).closest(".own-app").querySelector(".own-app-fields").hidden = !ownBox(f).checked));
   for (const f of FORGES) ownBox(f).addEventListener("change", () => showOwn(f));
   async function showApps() {
-    $("#set-keychain-note").textContent = tokensInKeychain()
-      ? "Your sign-in is kept in the system's credential store."
-      : keychainProblem()
-        ? "This system has no credential store available, so KiVi keeps your sign-in in its own storage."
-        : "";
+    const problem = keychainProblem();
+    $("#set-keychain-note").textContent =
+      problem === "refused"
+        ? "The system credential store refused your sign-in, so KiVi keeps it in its own storage."
+        : /didn't answer/.test(problem ?? "")
+          ? `${problem[0].toUpperCase()}${problem.slice(1)}, so this window started signed out.`
+          : tokensInKeychain()
+            ? "Your sign-in is kept in the system's credential store."
+            : problem
+              ? "This system has no credential store available, so KiVi keeps your sign-in in its own storage."
+              : "";
     for (const f of FORGES) {
       const own = settings().customApps?.[f.id];
       ownBox(f).checked = !!own?.clientId;

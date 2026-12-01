@@ -2,9 +2,9 @@
 // (the pages served to a headless test browser) `isDesktop` is false and nothing
 // gets wired up.
 
-import { settings, saveSettings, signedInForge, toast, tokenFor } from "../app/ui.js";
+import { loadAccountSecret, settings, saveSettings, signedInForge, toast, tokenFor } from "../app/ui.js";
 import { FORGES, forge } from "../forge/index.js";
-import { addAccount, activate, activeOf, appOf, removeActive } from "./accounts-logic.js";
+import { addAccount, activate, activeOf, appOf, removeActive, savedKey } from "./accounts-logic.js";
 import { needsPrivateAppWarning, normaliseSlug, notFoundCase, pickApp, privateStepNeeded } from "./signin-app.js";
 
 const T = window.__TAURI__;
@@ -316,6 +316,9 @@ export async function switchAccount(forgeId, login) {
   } catch {
     // it logged its own failure
   }
+  // A saved account's token is only read from the credential store when it's needed, which is now
+  // (macOS may ask once for this account).
+  if (!(await loadAccountSecret(savedKey(forgeId, login)))) throw new Error(`${login}'s sign-in isn't in the system credential store any more: sign in to it again (Add account…)`);
   saveSettings(activate(settings(), forgeId, login));
   clearAccountCaches();
   return ensureFreshToken(f);

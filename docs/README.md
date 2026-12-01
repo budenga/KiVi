@@ -393,38 +393,48 @@ show to that account's, and renews its token if it has expired. **Sign out of
   you added (Remote project…) and local copies are yours, not an
   account's, so they stay whoever is active; one the active account can't see
   shows the usual "not found" note.
-- Each saved account has its own key in the credential-store entry
-  (inside that one entry, keyed `github:login`).
+- Each saved account has its own credential-store item
+  (its own item, named `github:login`).
 
 ### Where KiVi keeps your sign-in
 
 On the desktop app the tokens (access and refresh) are kept in your system's
 credential store, not in KiVi's settings file: the **Keychain** on macOS,
 **Credential Manager** on Windows, the **Secret Service** (GNOME Keyring,
-KDE Wallet's bridge) on Linux. All your accounts, saved ones included, are kept in
-one entry (service `app.kivi.desktop`, name `accounts`), so there is one place
-to look and, on macOS, one prompt. Settings → Sign-in app also says whether the
+KDE Wallet's bridge) on Linux. Each account has its own item (service
+`app.kivi.desktop`, named `github`, or `github:login` for a saved account), and
+writing one never touches another. Settings → Sign-in app also says whether the
 store is in use.
 
-- **Signing out** deletes the entry. To remove it by hand: Keychain Access
-  (search `app.kivi.desktop`), Credential Manager → Windows Credentials, or
-  Seahorse / KDE Wallet.
+- **Signing out** deletes the account's item. To remove it by hand: Keychain
+  Access (search `app.kivi.desktop`), Credential Manager → Windows Credentials,
+  or Seahorse / KDE Wallet.
 - **Moving from an earlier version:** the first start moves an existing
   sign-in into the store, and only removes it from settings once it's stored.
+  Test builds that kept all accounts in one item (`accounts`) are split into
+  per-account items; the old item is deleted only after every account was
+  written.
 - **No credential store** (a Linux session without a keyring daemon, a locked
-  or broken store): KiVi keeps working as before, with the tokens in its own
-  storage, and Settings says so. A sign-in is never lost because of it.
-- **macOS asks for keychain access after an update, once:** the first time the
-  new version starts it asks for your login password to read KiVi's keychain
-  item. Choose **Always Allow** (*Allow* only lets it this once, so you'd be
-  asked again at the next start). KiVi reads the keychain once per run, whatever
-  the number of windows, pages or accounts, so you answer once. Why: KiVi is only
-  ad-hoc signed, so every new build is a different program to macOS, and Apple's
-  support pages say an updated app is asked again (Allow Once / Always Allow /
-  Deny). Signing the app with an Apple Developer ID certificate would keep its
-  identity between versions and remove the question; KiVi doesn't have one yet.
-  If you choose *Deny*, KiVi can't read its sign-in and shows you as signed
-  out: sign in again.
+  or broken store, an item the store refuses): KiVi keeps working as before,
+  with the tokens in its own storage, and Settings says so. A sign-in is never
+  lost because of it.
+- **macOS asks for keychain access after an update:** the first time the new
+  version starts it asks for your login password to read the active account's
+  item, and once more for each other saved account the first time you switch to
+  it. Choose **Always Allow** each time (*Allow* only lets it once, so you'd be
+  asked again at the next start). KiVi reads each item once per run, however
+  many windows or pages are open. Why: KiVi is only ad-hoc signed, so every new
+  build is a different program to macOS, and Apple's support pages say an
+  updated app is asked again (Allow Once / Always Allow / Deny). Signing the
+  app with an Apple Developer ID certificate would keep its identity between
+  versions and remove the question; KiVi doesn't have one yet. If you choose
+  *Deny*, KiVi can't read that sign-in and shows you as signed out: sign in
+  again.
+- **The prompt is slow or hidden:** if the keychain hasn't answered after about
+  3 seconds, KiVi shows "Waiting for the macOS Keychain… approve the request (it
+  may be behind other windows)". After 60 seconds it carries on signed out and
+  says so; if you approve the request later, the answer is used and the window
+  reloads signed in. KiVi never asks twice while a request is pending.
 
 ### Your own sign-in app
 

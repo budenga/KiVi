@@ -35,7 +35,9 @@ let vault = null;
 /** Whether tokens are kept in the OS credential store (desktop, when it's available). */
 export const tokensInKeychain = () => !!vault?.available;
 /** Why the credential store isn't used (null when it is, or in a plain browser). */
-export const keychainProblem = () => (vault && !vault.available ? vault.error : null);
+export const keychainProblem = () => (vault && !vault.available ? vault.error : vault?.problem ? "refused" : null);
+/** Read a saved account's secret from the credential store when it's needed (a switch); true when it's there. */
+export const loadAccountSecret = async (name) => (vault?.available ? vault.load(name) : true);
 
 /** Settings as stored (accounts without the tokens kept in the credential store). */
 function rawSettings() {
@@ -132,7 +134,7 @@ export function refCompare(a, b) {
 if (typeof window !== "undefined" && window.__TAURI__) {
   try {
     const { openVault } = await import("../desktop/secrets.js");
-    vault = await openVault({ getRaw: rawSettings, saveRaw: writeSettings, toast });
+    vault = await openVault({ getRaw: rawSettings, saveRaw: writeSettings, toast }, window.__kiviKeychainLimits); // limits: a test hook
   } catch (e) {
     console.warn("credential store unavailable:", e);
   }

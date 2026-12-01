@@ -214,8 +214,11 @@ README doesn't: conventions, environment and pitfalls.
   login after the device flow (`f.user`), `switchAccount`, `removeSavedAccount`;
   an account whose login can't be read is dropped, not saved, when another
   signs in; legacy accounts get `login`/`app` filled in by account.js
-  `rememberAccount` once the profile loads. Keys of the one credential-store item: `<forge>`
-  for the active account, `<forge>:<login>` for saved ones (rust names
+  `rememberAccount` once the profile loads. Credential-store items (one per account): `<forge>`
+  for the active account, `<forge>:<login>` for saved ones, the latter read only
+  when the user switches to it (`switchAccount` → `loadAccountSecret`; a switch
+  moves the items: the saved one becomes `<forge>`, the previous active is parked
+  as `<forge>:<login>`) (rust names
   validated; `secrets-logic.js` `entries`/`setEntry` treat both). Account menu:
   active account first, `Switch to <login> (<forge>)` items, `Add account…`
   (the dialog reminds that the forge approves the account signed in in the
@@ -261,40 +264,51 @@ README doesn't: conventions, environment and pitfalls.
   someone else owns. User guide: `docs/README.md` → Your own sign-in app.
   Roadmap (managed config, GHES, SAML, several accounts) is not implemented.
 - **Tokens in the OS credential store** (`src-tauri/src/secrets.rs`, `keyring`
-  3: Keychain / Credential Manager / Secret Service). ONE item holds every
-  account: service `app.kivi.desktop`, name `accounts`, value a JSON map from
-  the account name (`<forge>`, later `<forge>:<login>`; validated, 16 KB per
-  value, 64 KB in all, about 1200 characters on Windows) to the JSON string
-  `{token, authToken, refreshToken}`. Why one item: macOS asks once per item
-  per app signature, so one item = one prompt per update. The map is cached in
-  the process (`VAULT` mutex, shared by all windows): the store is read at most
-  once per run, and `secret_set` / `secret_delete` read-modify-write under the
-  same lock (a failed write rolls the cache back), so page loads never reach
-  the keychain again. Items of earlier versions (one per account, named like
-  the map keys) are read once when the combined item doesn't exist, copied into
-  it and deleted only after that write succeeded (on failure they stay and are
-  deleted after the next successful write). `secret_status` only reads the
-  combined item (no throwaway item). Commands: `secret_status`,
-  `secret_get_many`, `secret_set`, `secret_delete`; event `secrets-changed` with
-  the account name only; errors never carry a value (a parse error says nothing
-  about the item); the `Store` trait lets `cargo test` use an in-memory store
-  that counts reads. JS: `src/app/ui.js` ends with a top-level `await` that
-  opens the store (`src/desktop/secrets.js`, desktop only) before any page code
-  runs, with NO time limit (a limit would give up while the macOS prompt is
-  open and then read again: another prompt; only the first call of a run can be
-  slow), so `settings()` returns accounts with tokens joined in and
+  3: Keychain / Credential Manager / Secret Service). ONE ITEM PER ACCOUNT on
+  every OS (service `app.kivi.desktop`, name `<forge>`, later
+  `<forge>:<login>`, validated; value the JSON the page builds,
+  `{token, refreshToken, same}`: `same` = auth.token is the token itself, so
+  the token isn't stored twice and the "pasted token" check still works; items
+  of earlier builds with `authToken` are still read). A write only touches its
+  own item (the user's decision: a shared combined item let two KiVi processes,
+  e.g. an installed app and a test build or `open -n`, overwrite each other's
+  accounts, and one corrupt item lost them all). Windows Credential Manager
+  keeps 2560 bytes per item and the keyring crate stores UTF-16, so a value over
+  1280 UTF-16 units is refused (`fits`; real-size tokens use about 150; tested
+  in cargo and `tests/secrets.js`); a refused write leaves the token in settings
+  (Settings says so: `vault.problem`). The process caches each item (`VAULT`
+  mutex, shared by all windows): at most ONE read per item per run, set/delete
+  update the cache (only after the store took the write), a missing item is
+  cached as missing. READS ARE LAZY: at start `secret_status` (looks for the
+  legacy combined item `accounts` of test builds: if there, splits it into
+  per-account items and deletes it only after every write succeeded, otherwise
+  leaves it and serves its accounts from memory, retrying next run) and
+  `secret_get_many` for the accounts in `settings.accounts` (the active one);
+  a saved account's secret is read by `loadAccountSecret(name)` (ui.js →
+  `vault.load`) when the user switches to it or for its refresh. So after an
+  update macOS asks once at start and once per other account on its first
+  switch ("Always Allow"). The first store read of a run can wait for the user
+  (the macOS prompt may be behind other windows): `openVault` (secrets.js)
+  shows "Waiting for the macOS Keychain…" after 3 s, gives up after 60 s and
+  carries on signed out with a note, and never issues a second read while the
+  first is pending (the Rust lock is held); when the late answer arrives the
+  page reloads and finds it cached (`window.__kiviKeychainLimits` overrides the
+  limits for tests). Commands: `secret_status`, `secret_get_many`, `secret_set`,
+  `secret_delete`; event `secrets-changed` with the account name only; errors
+  never carry a value; the `Store` trait lets `cargo test` use an in-memory
+  store that counts reads. JS: `src/app/ui.js` ends with a top-level `await`
+  that opens the store (`src/desktop/secrets.js`, desktop only) before any page
+  code runs, so `settings()` returns accounts with tokens joined in and
   `saveSettings()` strips them again once stored (`tokenFor` and all callers
   unchanged; pure `secrets-logic.js`). Settings keep `inKeychain: true` plus the
   non-secret fields. Tokens still in settings are migrated (removed only after
-  stored); no store (probe fails, browser) = tokens stay in settings; a failed
-  write leaves the token in settings; an `inKeychain` account missing from the
-  store is signed out. macOS: ad-hoc signed, so after each update the user is
-  asked ONCE for the login password and must choose **Always Allow** ("Allow"
-  asks again at the next start); Apple's support pages ("If a Mac app you've
-  already trusted asks for keychain access") say a changed or updated app is
-  asked again; a Developer ID signature would remove it (not available yet).
-  Linux needs a running Secret Service; the AppImage must not crash without
-  one (the probe fails and the fallback applies).
+  stored); no store (probe fails, browser) = tokens stay in settings; an active
+  `inKeychain` account missing from the store is signed out. macOS: ad-hoc
+  signed; Apple's support pages ("If a Mac app you've already trusted asks for
+  keychain access") say a changed or updated app is asked again; a Developer ID
+  signature would remove it (not available yet). Linux needs a running Secret
+  Service; the AppImage must not crash without one (the probe fails and the
+  fallback applies).
 - **Sign-in is the only way to give access** (the user's choice, for GitLab
   too): there's no token field.
 - Status: the dialog flow was tested headless with a mocked `window.__TAURI__`
