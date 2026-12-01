@@ -359,7 +359,7 @@ export class SchematicTab {
         ${it.pins.length ? `<div class="panel-title">Pins · ${it.pins.length}</div><div class="pins">${pins}</div>` : ""}`;
       for (const b of el.querySelectorAll("[data-probe]")) b.addEventListener("click", () => this.app.crossProbe(it.baseReference, b.dataset.probe));
       for (const a of el.querySelectorAll("a[data-net]")) a.addEventListener("click", () => this.app.crossProbeNet(a.dataset.net, "pcb"));
-      mountHistory(el, this.app, { kind: "part", name: it.baseReference, file: "sch" }, this.project.pages[this.pageIndex]?.file);
+      mountHistory(el, this.app, { kind: "part", name: it.baseReference, file: "sch" }, this.project.pages[this.pageIndex]?.file, { path: this.project.pages[this.pageIndex]?.path });
     } else if (it.kind === "sheet") {
       el.innerHTML = `
         <div class="panel-title">Hierarchical sheet</div>

@@ -131,6 +131,8 @@ class App {
       const at = (c) => f.source({ owner: s.owner, repo: s.repo, ref: c.sha, sha: c.sha, token: tokenFor(f) });
       return {
         remote: true,
+        // Signed-out GitHub reads come from the raw CDN, which has no API limit; everything else counts.
+        readCosts: () => !!tokenFor(f) || f.id !== "github",
         fileCommits: (file, offset, count) => f.fileCommits(s.owner, s.repo, ref, file, offset, count, tokenFor(f)),
         // A version that doesn't exist (a 404) is an absent file, not an error.
         readAt: (c, file) => at(c).readText(file).catch((e) => (/HTTP 404/.test(e.message) ? null : Promise.reject(e))),

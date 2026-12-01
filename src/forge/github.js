@@ -105,6 +105,8 @@ const commitEntry = (c) => ({
   summary: c.commit.message.split("\n")[0],
   author: c.commit.author?.name ?? c.author?.login ?? "",
   time: Date.parse(c.commit.author?.date ?? c.commit.committer?.date) / 1000,
+  // The first parent, the version a commit is compared with (null: a root commit; undefined: not reported).
+  parent: c.parents ? (c.parents[0]?.sha ?? null) : undefined,
 });
 
 /** A search hit (pull request or issue) → SearchItem. */

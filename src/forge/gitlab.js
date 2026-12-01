@@ -112,6 +112,8 @@ const commitEntry = (c) => ({
   summary: c.title ?? c.message?.split("\n")[0] ?? "",
   author: c.author_name ?? "",
   time: Date.parse(c.authored_date ?? c.created_at) / 1000,
+  // The first parent, the version a commit is compared with (null: a root commit; undefined: not reported).
+  parent: c.parent_ids ? (c.parent_ids[0] ?? null) : undefined,
 });
 
 /** The project of an issue or merge request: its web URL is <project>/-/issues/N. */

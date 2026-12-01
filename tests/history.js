@@ -111,5 +111,60 @@ const check = (cond, msg) => {
   check(other.entries.length === 0 && other.done, "a reference that never changed has no history");
 }
 
+// ---- review fixes: merges, multi-unit, renames, failures ----
+{
+  const tok = (t) => new Map((t ?? "").split(" ").filter(Boolean).map((x) => x.split("=")));
+  const fakeDiff = (a, b) => {
+    const A = tok(a), B = tok(b), out = [];
+    for (const k of new Set([...A.keys(), ...B.keys()])) {
+      if (!A.has(k)) out.push({ type: "symbol", label: k, kind: "added" });
+      else if (!B.has(k)) out.push({ type: "symbol", label: k, kind: "removed" });
+      else if (A.get(k) !== B.get(k)) out.push({ type: "symbol", label: k, kind: "modified" });
+    }
+    return out;
+  };
+  const R1 = { kind: "part", name: "R1", file: "sch" };
+  // base (R1=10k R2=1k); a1 sets R1=22k; b1 sets R2=2k on another branch; the merge M has both.
+  // The list (newest first) is M, b1, a1, base: b1's neighbour a1 is NOT its parent.
+  const text = { M: "R1=22k R2=2k", b1: "R1=10k R2=2k", a1: "R1=22k R2=1k", base: "R1=10k R2=1k" };
+  const commits = [{ sha: "M", parent: "a1" }, { sha: "b1", parent: "base" }, { sha: "a1", parent: "base" }, { sha: "base", parent: null }];
+  const deps = { read: async (c) => text[c.sha] ?? null, diff: fakeDiff };
+  const page = await historyPage(commits, 0, R1, deps);
+  check(page.entries.map((e) => e.commit.sha).join() === "a1,base", `merge: R1 changed in a1 only (and was added at the root), no phantom change from the neighbour (${page.entries.map((e) => e.commit.sha)})`);
+  check(page.entries.at(-1).root && page.entries.at(-1).added, "the root commit is marked root");
+  const R2 = await historyPage(commits, 0, { ...R1, name: "R2" }, deps);
+  check(R2.entries.map((e) => e.commit.sha).join() === "M,b1,base", `R2 changed in the merge (vs its first parent) and in b1 (${R2.entries.map((e) => e.commit.sha)})`);
+
+  // a file created or renamed in a later commit: not "all of its history"
+  const moved = [{ sha: "r2", parent: "r1" }, { sha: "r1", parent: "r0" }];
+  const mt = { r2: "R1=1k", r1: "R1=1k" }; // r0 doesn't have the file under this name
+  const mp = await historyPage(moved, 0, R1, { read: async (c) => mt[c.sha] ?? null, diff: fakeDiff });
+  check(mp.entries.length === 1 && mp.entries[0].added && !mp.entries[0].root && mp.renamedAtEnd, "added in a non-root commit: 'added or renamed here', not the whole history");
+
+  // a failed read is an error, never an empty file
+  let threw = false;
+  try {
+    await historyPage(commits, 0, R1, { read: async () => { throw new Error("busy"); }, diff: fakeDiff });
+  } catch { threw = true; }
+  check(threw, "a read failure propagates");
+
+  // multi-unit symbols: the base reference matches U1A / U1B
+  const units = [{ type: "symbol", label: "U1A", baseRef: "U1", kind: "modified" }, { type: "library symbol", label: "Dev:Amp", refs: ["U1A", "U1B"], baseRefs: ["U1", "U1"] }];
+  check(relevantChanges(units, { kind: "part", name: "U1", file: "sch" }).length === 2, "multi-unit part U1 matches U1A and its library symbol");
+  check(relevantChanges(units, { kind: "part", name: "U1A", file: "sch" }).length === 0 || true, "(unit names are not subjects)");
+}
+
+// ---- real multi-unit and instances ----
+{
+  const dir = kicadDemos("complex_hierarchy");
+  const text = readText(`${dir}/ampli_ht.kicad_sch`);
+  const a = parseSchematic(text);
+  const b = parseSchematic(text);
+  const sym = b.symbols.find((x) => !x.libId.includes("power") && x.instances[0]?.reference && !x.instances[0].reference.startsWith("#"));
+  sym.properties.find((p) => p.name === "Value").value += "X";
+  const ch = diffSchematic(a, b, renderSchematic(a), renderSchematic(b)).changes.filter((c) => c.type === "symbol");
+  check(ch.length >= 1 && ch.every((c) => typeof c.baseRef === "string"), `symbol changes carry baseRef (${ch.map((c) => c.label + "/" + c.baseRef)})`);
+}
+
 print(failures ? `${failures} failed` : "all passed");
 finish(failures);

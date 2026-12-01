@@ -4,7 +4,7 @@
 //
 //   fileCommits(file, offset, count) → [{sha, summary, author, time, blob?}] commits that changed `file`
 //   readAt(commit, file)             → text | null   the file at that commit
-//   compareHref(commit, older)       → address of the visual diff of that commit against its parent
+//   compareHref(commit)              → address of the visual diff of that commit against its parent
 //   remote                           true when listing and reading cost forge requests (shown)
 //
 // Nothing is requested until "Show history" is pressed. Versions read and
@@ -27,8 +27,9 @@ const diffs = new Map(); // "<kind>:<new key>:<old key>" → changes
 
 const keyOf = (c) => c.blob ?? c.sha;
 
-/** Does the provider's file listing and reading cost forge requests? Then say so. */
-function costText(p, n) {
+/** Does the provider's file listing and reading cost forge requests? Then say so (listing pages and file reads that hit the API). */
+function costText(p, st) {
+  const n = st.listed + st.reads;
   return p.remote ? ` · ${n} request${n === 1 ? "" : "s"} used` : "";
 }
 
@@ -38,30 +39,32 @@ function costText(p, n) {
  * @param {{history?: object}} app
  * @param {import("../diff/history.js").Subject} subject
  * @param {string} file  the schematic sheet's or board's repository path
+ * @param {{path?: string}} [renderOpts]  schematic: the sheet's instance path, so a sheet used twice gives the
+ *   references of the instance that was selected (each version is rendered with it)
  */
-export function mountHistory(el, app, subject, file) {
+export function mountHistory(el, app, subject, file, renderOpts = {}) {
   const p = app.history;
   if (!p || !file) return;
   const box = document.createElement("div");
   box.className = "part-history";
   el.appendChild(box);
-  const st = { commits: [], exhausted: false, next: 0, entries: [], used: 0, loading: false, started: false, error: null, empty: false };
+  const st = { commits: [], exhausted: false, next: 0, entries: [], used: 0, loading: false, started: false, error: null, empty: false, listed: 0, reads: 0, renamedAtEnd: false };
 
   const read = (c) => {
     const k = `${file}@${keyOf(c)}`;
     if (!texts.has(k)) {
-      st.used++;
+      if (!p.readCosts || p.readCosts()) st.reads++;
       texts.set(k, p.readAt(c, file).catch((e) => (texts.delete(k), Promise.reject(e)))); // a failed read is never kept
     }
     return texts.get(k);
   };
   const diff = (before, after, kind, { newer, older }) => {
-    const k = `${kind}:${keyOf(newer)}:${older ? keyOf(older) : "-"}:${file}`;
+    const k = `${kind}:${keyOf(newer)}:${older ? keyOf(older) : "-"}:${file}:${renderOpts.path ?? ""}`;
     if (!diffs.has(k)) {
       let changes;
       if (kind === "sch") {
         const a = before === null ? null : parseSchematic(before, file), b = after === null ? null : parseSchematic(after, file);
-        changes = diffSchematic(a, b, a && renderSchematic(a), b && renderSchematic(b)).changes;
+        changes = diffSchematic(a, b, a && renderSchematic(a, renderOpts), b && renderSchematic(b, renderOpts)).changes;
       } else {
         const a = before === null ? null : parsePcb(before, file), b = after === null ? null : parsePcb(after, file);
         changes = diffPcb(a, b, a && renderPcb(a, {}), b && renderPcb(b, {})).changes;
@@ -80,12 +83,14 @@ export function mountHistory(el, app, subject, file) {
       for (;;) {
         // Enough commits for this step's comparisons (each needs the next older one too).
         while (!st.exhausted && st.commits.length < st.next + PAIRS + 1) {
+          if (!box.isConnected) return; // another part was selected meanwhile: stop reading
           const batch = await p.fileCommits(file, st.commits.length, PAGE);
-          st.used++;
+          st.listed++;
           st.commits.push(...batch);
           if (batch.length < PAGE) st.exhausted = true;
         }
-        const page = await historyPage(st.commits, st.next, subject, { read, diff }, { maxPairs: PAIRS, exhausted: st.exhausted });
+        const page = await historyPage(st.commits, st.next, subject, { read, diff: (...a) => (box.isConnected ? diff(...a) : Promise.reject(new Error("history closed"))) }, { maxPairs: PAIRS, exhausted: st.exhausted });
+        st.renamedAtEnd = page.renamedAtEnd;
         st.entries.push(...page.entries);
         st.next = page.next;
         if (page.needMore) continue;
@@ -94,6 +99,7 @@ export function mountHistory(el, app, subject, file) {
         break;
       }
     } catch (e) {
+      if (!box.isConnected) return;
       console.error(e);
       st.error = e.message;
       toast(e.message, true);
@@ -109,16 +115,16 @@ export function mountHistory(el, app, subject, file) {
       box.innerHTML = `<div class="panel-title">History</div><div class="actions"><button class="btn" data-h="start">Show history</button></div>`;
     } else {
       const rows = st.entries
-        .map(({ commit, older, changes, added }) => {
+        .map(({ commit, older, changes, added, root }) => {
           const what = changes.map((c) => `<div class="hist-what"><span class="st st-${c.kind}">${{ added: "+", removed: "−", modified: "~" }[c.kind]}</span> ${escapeHtml(c.detail || c.type)}</div>`).join("");
-          const href = p.compareHref?.(commit, older);
-          return `<li><div class="hist-head"><span class="mono">${escapeHtml(commit.sha.slice(0, 7))}</span><span class="muted">${escapeHtml(commit.author)} · ${ago(commit.time)}</span></div><div class="hist-msg">${escapeHtml(commit.summary)}</div>${what}${href ? `<a class="hist-link" href="${escapeHtml(href)}">Visual diff${added ? " (the file's first commit)" : ""}</a>` : ""}</li>`;
+          const href = p.compareHref?.(commit);
+          return `<li><div class="hist-head"><span class="mono">${escapeHtml(commit.sha.slice(0, 7))}</span><span class="muted">${escapeHtml(commit.author)} · ${ago(commit.time)}</span></div><div class="hist-msg">${escapeHtml(commit.summary)}</div>${what}${added && !root ? `<div class="muted">The file was added or renamed here.</div>` : ""}${href ? `<a class="hist-link" href="${escapeHtml(href)}">Visual diff${root ? " (the first commit)" : ""}</a>` : ""}</li>`;
         })
         .join("");
-      const note = st.loading ? "Reading history…" : st.error ? escapeHtml(st.error) : st.empty ? "No commit changed it in this file." : st.done ? "That is all of its history." : "";
+      const note = st.loading ? "Reading history…" : st.error ? escapeHtml(st.error) : st.empty ? "No commit changed it in this file." : st.done ? (st.renamedAtEnd ? "The file starts here under this name; older history under another name isn't followed." : "That is all of its history.") : "";
       box.innerHTML = `<div class="panel-title">History</div>${rows ? `<ul class="hist-list">${rows}</ul>` : ""}
-        <div class="hist-foot muted">${note}${st.entries.length || st.done ? "" : ""}${costText(p, st.used)}</div>
-        ${!st.done && !st.loading ? `<div class="actions"><button class="btn" data-h="more">${st.entries.length ? "Show more" : "Try the next commits"}</button><span class="muted hist-budget">next ${PAIRS} versions${p.remote ? `, up to ${PAIRS + 1} requests` : ""}</span></div>` : ""}`;
+        <div class="hist-foot muted">${note}${st.entries.length || st.done ? "" : ""}${costText(p, st)}</div>
+        ${!st.done && !st.loading ? `<div class="actions"><button class="btn" data-h="more">${st.entries.length ? "Show more" : "Try the next commits"}</button><span class="muted hist-budget">next ${PAIRS} versions${p.remote ? `, up to ${PAIRS + 2} requests` : ""}</span></div>` : ""}`;
     }
     for (const b of box.querySelectorAll("[data-h]")) b.addEventListener("click", more);
   }

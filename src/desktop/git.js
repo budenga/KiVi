@@ -161,16 +161,18 @@ function localHistory(folder, root, history) {
     remote: false,
     // The branch checked out, or the commit being viewed.
     fileCommits: async (file, offset, count) => (await invoke("git_log", { path: root, limit: offset + count, rev: history.viewing() ?? null, file: prefix + file })).slice(offset),
-    // A commit where the file doesn't exist reads as absent.
+    // A commit where the file doesn't exist reads as absent; any other failure (a busy repository, a bad
+    // revision) is an error, never an empty file: it would show every part as added or removed.
     readAt: async (c, file) => {
       try {
         return new TextDecoder().decode(new Uint8Array(await invoke("git_read", { path: root, rev: c.sha, file: prefix + file })));
-      } catch {
-        return null;
+      } catch (e) {
+        if (/: not in /.test(String(e))) return null;
+        throw e;
       }
     },
-    // The first commit of a file may be the repository's first: no parent to compare with.
-    compareHref: (c, older) => (older ? `diff.html#${new URLSearchParams({ local: root, base: `${c.sha}^`, head: c.sha })}` : null),
+    // Only a root commit has no parent to compare with (a file created in a later commit still does).
+    compareHref: (c) => (!c.parent ? null : `diff.html#${new URLSearchParams({ local: root, base: `${c.sha}^`, head: c.sha })}`),
   };
 }
 

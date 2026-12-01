@@ -907,6 +907,9 @@ pub struct CommitInfo {
     /// With a path filter: the file's blob at this commit (None: the commit deleted it).
     #[serde(skip_serializing_if = "Option::is_none")]
     blob: Option<String>,
+    /// With a path filter: the first parent (the version to compare with); None for a root commit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    parent: Option<String>,
 }
 
 /// The id of `file` in a commit's tree, if it is there.
@@ -918,7 +921,8 @@ fn log(repo: &Repository, limit: usize, rev: Option<&str>, file: Option<&str>) -
     let file = file.filter(|f| !f.is_empty());
     if let Some(f) = file {
         // Repository paths only: no climbing out, no absolute paths.
-        if f.starts_with('/') || f.split('/').any(|p| p == "..") {
+        let drive = f.len() >= 2 && f.as_bytes()[1] == b':';
+        if f.starts_with('/') || f.contains('\\') || drive || f.contains('\0') || f.split('/').any(|p| p == "..") {
             return Err(format!("not a repository path: {f}"));
         }
     }
@@ -929,7 +933,15 @@ fn log(repo: &Repository, limit: usize, rev: Option<&str>, file: Option<&str>) -
     let Some(head) = start else { return Ok(Vec::new()) }; // nothing committed yet
     let mut walk = repo.revwalk().map_err(|e| e.message().to_string())?;
     walk.push(head).map_err(|e| e.message().to_string())?;
-    walk.set_sorting(git2::Sort::TOPOLOGICAL | git2::Sort::TIME).map_err(|e| e.message().to_string())?;
+    // Newest first by commit time, lazy, so a page of 50 doesn't walk the whole history. A file's log
+    // follows first parents only (a merge is one step bringing in what the other side changed) and is
+    // ordered topologically, so commits made in the same second keep their order.
+    if file.is_some() {
+        walk.set_sorting(git2::Sort::TOPOLOGICAL | git2::Sort::TIME).map_err(|e| e.message().to_string())?;
+        walk.simplify_first_parent().map_err(|e| e.message().to_string())?;
+    } else {
+        walk.set_sorting(git2::Sort::TIME).map_err(|e| e.message().to_string())?;
+    }
     Ok(walk
         .flatten()
         .filter_map(|id| repo.find_commit(id).ok())
@@ -937,9 +949,12 @@ fn log(repo: &Repository, limit: usize, rev: Option<&str>, file: Option<&str>) -
             let blob = match file {
                 None => None,
                 Some(f) => {
-                    // Changed here when it differs from every parent (a root commit has none to match).
+                    // Changed here when it differs from the first parent (a root commit has none to match).
                     let now = blob_at(&c, f);
-                    let same_as_parent = if c.parent_count() == 0 { now.is_none() } else { c.parents().any(|p| blob_at(&p, f) == now) };
+                    let same_as_parent = match c.parent(0) {
+                        Err(_) => now.is_none(),
+                        Ok(p) => blob_at(&p, f) == now,
+                    };
                     if same_as_parent {
                         return None;
                     }
@@ -952,6 +967,7 @@ fn log(repo: &Repository, limit: usize, rev: Option<&str>, file: Option<&str>) -
                 author: c.author().name().unwrap_or("").to_string(),
                 time: c.time().seconds(),
                 blob,
+                parent: if file.is_some() { c.parent_id(0).ok().map(|p| p.to_string()) } else { None },
             })
         })
         .take(limit)
@@ -1559,6 +1575,13 @@ mod tests {
         assert_eq!(log(&repo, 1, None, Some("board/board.kicad_sch")).unwrap().len(), 1);
         assert!(log(&repo, 10, None, Some("../secret")).is_err());
         assert!(log(&repo, 10, None, Some("/etc/passwd")).is_err());
+        assert!(log(&repo, 10, None, Some("a/../b")).is_err());
+        assert!(log(&repo, 10, None, Some("a\\..\\b")).is_err());
+        assert!(log(&repo, 10, None, Some("C:/x")).is_err());
+        // Each entry names its first parent: the version to compare with (the first commit has none).
+        let other = all.iter().find(|c| c.summary == "touch another file").unwrap();
+        assert_eq!(sch[0].parent.as_deref(), Some(other.sha.as_str()));
+        assert!(sch[2].parent.is_none());
         std::fs::remove_dir_all(base).unwrap();
     }
 }
