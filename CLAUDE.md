@@ -102,6 +102,16 @@ README doesn't: conventions, environment and pitfalls.
     `kivi.projectIndex` in localStorage (per repository, keyed on `pushed_at`
     and the default branch) and the IndexedDB database `kivi-thumbs` (by blob
     SHA). 48 cards per page; boards over 30 MB get no thumbnail.
+  - **Part search** (`src/search/parts.js`, pure): the same worker that renders a
+    board thumbnail returns its parts (`extractParts`: `{r, v, f, m}` = reference,
+    value, library id, MPN property), stored in the IndexedDB database `kivi-parts`
+    (same keys as `kivi-thumbs`, successes only) and held in memory; the gallery
+    filter (`#project-filter`) runs `searchProjects` over the gallery's own
+    projects (`projects()`, so only what the current account and local projects
+    list) and shows hits first with chips linking to the viewer's `sel=` deep
+    link. No requests of its own: a board counts once its card was shown
+    (the "not indexed yet" note). Boards only, not schematic symbols. Clear
+    `kivi-parts` with `kivi-thumbs` after gallery tests.
   - **"+" menu** (`src/desktop/add-project.js`, `#add-project`, a
     `<details class="menu">`, desktop only): **Local project…** or **Remote
     project…** (a GitHub or GitLab repository, no forge picker (`parseRepoInput`), checked to exist, be visible, have
@@ -716,6 +726,7 @@ gjs -m tests/signin-app.js                   # sign-in app choice, not-found cas
 gjs -m tests/secrets.js                      # account split between settings and the credential store
 gjs -m tests/accounts.js                     # saved accounts, one active
 gjs -m tests/generation.js                   # render guard (lists of a previous account never land)
+gjs -m tests/search.js                       # part search (also runs under Node, via tests/compat.js)
 python3 -m unittest tests/test_update_manifest.py   # the updater's latest.json writer
 cargo test --manifest-path src-tauri/Cargo.toml --lib   # Rust: model folders, git (needs dist/web)
 tests/smoke.sh                               # pages load cleanly, viewer opens pic_programmer (~15 s)

@@ -304,6 +304,7 @@ device-flow endpoints don't send CORS headers, so sign-in requests run in Rust
 index.html              viewer
 diff.html               visual diff
 inbox.html              home screen (projects, pull requests, issues)
+src/search/parts.js     part search: parts of a board, matching and ranking (no DOM)
 src/sexpr.js            S-expression parser (+ tree helpers)
 src/geom.js             matrices, arcs, bounding boxes
 src/text.js             text layout (KiCad metrics, markup, escapes)
@@ -331,7 +332,7 @@ src/desktop/
   inbox.js, desktop.css home screen: view switch, pull/merge requests, issues
   card-zoom.js          Ctrl + wheel resizes the gallery's cards
   projects.js           project gallery: repository scan, caches, cards
-  thumb-worker.js       board thumbnails (parse + render off the main thread)
+  thumb-worker.js       board thumbnails and parts list (parse + render off the main thread)
   git.js                local copies: download/link, branch and history menus, commit, push, pull
   add-project.js        the "+" menu: local project, remote project (settings `watchRepos`)
   local-projects.js     local project folders in the gallery, Link to remote…
@@ -399,6 +400,7 @@ gjs -m tests/signin-app.js       # which sign-in app is used, sign-out on a chan
 gjs -m tests/secrets.js          # splitting an account between settings and the credential store
 gjs -m tests/accounts.js         # saved accounts: add, switch, remove, one active
 gjs -m tests/generation.js       # a list render never writes after a newer one started
+gjs -m tests/search.js           # part search: parts of the demo boards, matching, ranking (also: node tests/search.js)
 python3 -m unittest tests/test_update_manifest.py   # the updater's latest.json
 cargo test --manifest-path src-tauri/Cargo.toml --lib   # Rust side: model folders, git (needs dist/web: run tools/build_web.py once)
 

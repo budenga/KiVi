@@ -19,7 +19,7 @@ Where GitLab behaves differently, the section says so.
 ## Projects
 
 The home screen finds every `.kicad_pro` in the GitHub and GitLab
-repositories you can reach and shows each as a card. The filter narrows the grid by project, repository, folder or
+repositories you can reach and shows each as a card. The filter also **searches parts** (see below). It narrows the grid by project, repository, folder or
 forge name as you type; a card's `⋯` menu opens the schematic, PCB, 3D view,
 BOM or the repository's page on GitHub or GitLab directly. The header's three icons switch between
 **Projects**, **Pull requests** and **Issues**.
@@ -576,6 +576,19 @@ repository the build follows. A build made without an update key says "Updates
 are off in this build". Pre-releases (tags such as `v0.2.1-macos1`) are never
 offered. A check that fails (offline, no release yet) is only logged and tried
 again later.
+
+## Searching parts across projects
+
+Type in the gallery's filter box a reference (`U3`, or a prefix such as `R`),
+a value (`10k`), a manufacturer part number or part of a footprint name
+(`SOIC`, `Capacitor_SMD`). Every word has to match the same part. Projects whose
+board has a matching part come first, with the parts they matched; click one to
+open the board with that part selected. The index is built from the boards KiVi
+reads for the card thumbnails, so it costs no extra requests: a board counts once
+its card has been shown ("N not indexed yet" says how many haven't). It searches
+boards only (footprints with their value, library name and a part number field
+when the footprint has one), not schematic symbols, and only the projects the
+gallery lists for you now.
 
 ## Links into the viewer
 

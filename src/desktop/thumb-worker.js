@@ -1,11 +1,13 @@
 // Board thumbnails for the home screen's project grid: parses a .kicad_pcb and
-// returns the realistic front face as SVG, clipped to the board outline. Runs
+// returns the realistic front face as SVG, clipped to the board outline, and the
+// board's parts for the gallery's part search (search/parts.js). Runs
 // in a worker because big boards take a second or two to parse.
 
 import { parsePcb } from "../pcb/model.js";
 import { boardFaceSvg } from "../pcb/texture.js";
 import { boardOutline } from "../pcb/outline.js";
 import { polyD } from "../pcb/shapes.js";
+import { extractParts } from "../search/parts.js";
 
 self.onmessage = ({ data: { id, text, name } }) => {
   try {
@@ -20,7 +22,7 @@ self.onmessage = ({ data: { id, text, name } }) => {
       const head = svg.indexOf(">") + 1;
       out = `${svg.slice(0, head)}<defs><clipPath id="edge"><path d="${d}" clip-rule="evenodd"/></clipPath></defs><g clip-path="url(#edge)">${svg.slice(head, -"</svg>".length)}</g></svg>`;
     }
-    self.postMessage({ id, svg: out, w: bbox.w, h: bbox.h });
+    self.postMessage({ id, svg: out, w: bbox.w, h: bbox.h, parts: extractParts(pcb) });
   } catch (e) {
     self.postMessage({ id, error: String(e?.message ?? e) });
   }
