@@ -242,28 +242,31 @@ class DiffApp {
   }
 
   /** A project's KiCad files on one side, paths relative to its folder: {files, entry}. */
-  async checkFiles(side, pro) {
-    const ref = this.cmp[side];
+  async checkFiles(side, pro, cmp = this.cmp) {
+    const ref = cmp[side];
     if (!ref.sha && !ref.src) return { files: [], entry: null };
     const dir = dirname(pro);
     const src = ref.src ?? forge(this.spec.forge).source({ owner: ref.owner, repo: ref.repo, ref: ref.sha, sha: ref.sha, path: dir, token: tokenFor(forge(this.spec.forge)) });
     const list = await src.list();
+    const LIBS = /\.kicad_(sym|mod|wks)$/i; // the project's own libraries and drawing sheet: without them ERC/DRC report missing libraries
     const inDir = (p) => (dir ? p.startsWith(`${dir}/`) : true);
     const entry = findProjects(list.filter(inDir)).find((e) => e.pro === pro) ?? null;
-    const wanted = list.filter((p) => inDir(p) && (/\.kicad_(pro|sch|pcb|dru)$/i.test(p) || /(^|\/)(sym|fp)-lib-table$/.test(p)));
+    const wanted = list.filter((p) => inDir(p) && (/\.kicad_(pro|sch|pcb|dru)$/i.test(p) || LIBS.test(p) || /(^|\/)(sym|fp)-lib-table$/.test(p)));
     const files = await Promise.all(wanted.map(async (p) => ({ path: dir ? p.slice(dir.length + 1) : p, text: await src.readText(p) })));
     return { files, entry };
   }
 
   /** ERC and DRC of both sides, from the cache or KiCad: {erc: {a, b}, drc: {a, b}} of violation lists, plus which sheet is in which file. */
-  async runChecks(res) {
+  async runChecks(res, cmp = this.cmp) {
     const api = this.checksApi;
     const { version } = api.status();
     const dir = dirname(res.pro);
     const out = { erc: null, drc: null, sheetFiles: new Map() };
     const sides = {};
-    for (const side of ["base", "head"]) sides[side] = await this.checkFiles(side, res.pro).catch((e) => (side === "base" ? { files: [], entry: null } : Promise.reject(e)));
+    // A side that can't be read is an error (never "everything is new"); a project that isn't in the old version is a note.
+    for (const side of ["base", "head"]) sides[side] = await this.checkFiles(side, res.pro, cmp);
     const headEntry = sides.head.entry;
+    out.note = !sides.base.entry && (cmp.base.sha || cmp.base.src) ? "This project isn't in the old version at this path (new, or moved): every violation counts as new." : null;
     if (!headEntry) throw new Error("This project has no schematic or board on the new side to check");
     const run = async (kind, side, target) => {
       if (!target) return [];
@@ -272,7 +275,9 @@ class DiffApp {
       let text = await getReport(key);
       if (text == null) {
         text = await api.run(kind, files, target);
+        const parsed = parseReport(text, kind); // a report of another shape throws here, before it is kept
         await putReport(key, text);
+        return parsed;
       }
       return parseReport(text, kind);
     };
@@ -289,7 +294,7 @@ class DiffApp {
     }
     // Which schematic file shows which sheet (ERC reports sheet paths such as /power/).
     if (out.erc && headEntry.sch) {
-      const src = this.cmp.head.src ?? forge(this.spec.forge).source({ owner: this.cmp.head.owner, repo: this.cmp.head.repo, ref: this.cmp.head.sha, sha: this.cmp.head.sha, path: dir, token: tokenFor(forge(this.spec.forge)) });
+      const src = cmp.head.src ?? forge(this.spec.forge).source({ owner: cmp.head.owner, repo: cmp.head.repo, ref: cmp.head.sha, sha: cmp.head.sha, path: dir, token: tokenFor(forge(this.spec.forge)) });
       const project = await loadProject(src, { ...headEntry, pcb: null });
       for (const page of project.pages) if (!out.sheetFiles.has(page.sheetPath)) out.sheetFiles.set(page.sheetPath, page.file);
     }
@@ -301,12 +306,13 @@ class DiffApp {
     const api = this.checksApi;
     const st = api.status();
     const el = $("#rules-view");
-    const sev = (v) => `<span class="chk-sev chk-${v.severity}">${escapeHtml(v.severity)}</span>`;
+    const sev = (v) => `<span class="chk-sev chk-${["error", "warning", "exclusion", "ignore"].includes(v.severity) ? v.severity : "error"}">${escapeHtml(v.severity)}</span>`;
     const row = (v, i, list) =>
       `<tr data-v="${list}:${i}"><td>${sev(v)}</td><td>${escapeHtml(v.type.replaceAll("_", " "))}</td><td>${escapeHtml(v.description)}${v.items.length ? `<div class="muted mono" style="font-size:12px">${v.items.map((it) => escapeHtml(it.description)).join(" · ")}</div>` : ""}</td></tr>`;
     const table = (title, vs, list) =>
       vs.length ? `<h3 class="chk-title">${title} <span class="muted">${vs.length}</span></h3><table class="rules-table chk-table"><tbody>${vs.map((v, i) => row(v, i, list)).join("")}</tbody></table>` : "";
     let html = `<div class="chk-bar"><button class="btn" id="run-checks" ${st.ok ? "" : 'aria-disabled="true"'} title="${escapeHtml(st.title)}">${res.results ? "Run again" : "Run ERC/DRC"}</button><span class="muted">${escapeHtml(st.ok ? st.title : st.title)}</span></div>`;
+    if (res.results?.note) html += `<p class="muted">${escapeHtml(res.results.note)}</p>`;
     if (res.error) html += `<p class="chk-error">${escapeHtml(res.error)}</p>`;
     if (!res.results && !res.error) html += `<p class="muted">Runs KiCad's electrical (ERC) and design (DRC) rules checks on both versions and lists the violations the new version adds, and those it fixes. Needs KiCad linked in Settings.</p>`;
     if (res.results) {
@@ -334,15 +340,21 @@ class DiffApp {
   }
 
   async doRunChecks(res) {
+    if (res.running) return; // a second click while a run is going would end the first one's overlay
+    res.running = true;
     res.error = null;
+    const cmp = this.cmp;
     try {
-      res.results = await this.runChecks(res);
+      const results = await this.runChecks(res, cmp);
+      if (this.cmp !== cmp) return; // the sides were changed meanwhile: this answer belongs to the old comparison
+      res.results = results;
       res.diff.changes = [...(res.results.erc?.added ?? []), ...(res.results.drc?.added ?? [])].map((v) => ({ kind: "added", type: "check", label: v.type.replaceAll("_", " "), detail: v.description, violation: v }));
       res.diff.summary = { added: res.diff.changes.length, removed: 0, modified: 0 };
     } catch (e) {
       console.error(e);
       res.error = e.message ?? String(e);
     } finally {
+      res.running = false;
       this.busy(null);
     }
     if (this.res === res) {
@@ -373,7 +385,9 @@ class DiffApp {
     layer.querySelectorAll(".chk-pin").forEach((n) => n.remove());
     const res = this.res;
     if (!res || (res.kind !== "pcb" && res.kind !== "sch") || !this.file) return;
-    const entry = [...this.cache.values()].find((r) => r.kind === "checks" && r.results && this.file.path.startsWith(dirname(r.pro) ? `${dirname(r.pro)}/` : ""));
+    // The project whose folder holds this file: the longest matching prefix (a nested project beats its parent).
+    const holds = (r) => this.file.path.startsWith(dirname(r.pro) ? `${dirname(r.pro)}/` : "");
+    const entry = [...this.cache.values()].filter((r) => r.kind === "checks" && r.results && holds(r)).sort((a, b) => dirname(b.pro).length - dirname(a.pro).length)[0];
     if (!entry) return;
     const list = res.kind === "pcb" ? entry.results.drc?.added ?? [] : (entry.results.erc?.added ?? []).filter((v) => entry.results.sheetFiles.get(v.sheet) === this.file.path);
     const NS = "http://www.w3.org/2000/svg";

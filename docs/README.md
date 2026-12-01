@@ -153,7 +153,11 @@ repository (not for KiVi itself): on every pull request it runs ERC and DRC on t
 base and the head in KiCad's official container, compares them with
 `tools/kivi_checks.py` (standard library only; copy it to `.github/kivi_checks.py`)
 and posts, or updates, one comment per project: counts, a table of the new
-violations and a marker KiVi can read:
+violations and a marker KiVi can read. A violation whose exclusion was removed (or
+whose rule went from ignore to error) counts as new; one that was only excluded counts
+as fixed. If `kicad-cli` fails on either side the comment says the checks could not be
+compared, instead of listing everything as new. Text from the design (`@name`, `#12`,
+links) is neutralised so the comment pings nobody:
 
 ```
 <!-- kivi:{"v":1,"type":"checks","drc":{"new":1,"fixed":0,"unchanged":14},

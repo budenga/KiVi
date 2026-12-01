@@ -28,7 +28,11 @@ COMMENT_ID = "<!-- kivi-checks -->"  # finds the comment again to update it
 
 
 def comment_id(project=None):
-    return COMMENT_ID if not project else f"<!-- kivi-checks:{project} -->"
+    if not project:
+        return COMMENT_ID
+    # The project name goes inside an HTML comment: nothing in it may end the comment.
+    safe = re.sub(r"[^A-Za-z0-9_./ -]", "_", str(project)).replace("--", "-_")
+    return f"<!-- kivi-checks:{safe} -->"
 
 
 def item_ref(description):
@@ -44,6 +48,9 @@ def item_net(description):
 
 def parse_report(report, kind):
     """Violations of kicad-cli's ERC or DRC JSON: dicts with kind, severity, type, description, sheet, group, items."""
+    # Another KiCad version's report may have another shape: an empty list would look like a clean board.
+    if not isinstance(report, dict) or not isinstance(report.get("sheets" if kind == "erc" else "violations"), list):
+        raise ValueError(f"not a KiCad {kind.upper()} report this script understands")
     out = []
 
     def add(v, sheet, group):
@@ -76,8 +83,16 @@ def order(v):
     return (SEVERITY_RANK.get(v["severity"], 9), v["type"], v["description"])
 
 
+def live(v):
+    """Error and warning are live; an exclusion or an ignored rule is silenced."""
+    return v["severity"] in ("error", "warning")
+
+
 def key(v):
-    return "\0".join([v["kind"], v["group"], v["type"], v["sheet"] or ""] + sorted(i["description"] for i in v["items"]))
+    # The severity class is part of the key: a removed exclusion is a live violation again.
+    # Violations without items are told apart by their text.
+    return "\0".join([v["kind"], v["group"], v["type"], v["sheet"] or "", "live" if live(v) else "silenced"]
+                      + sorted(i["description"] for i in v["items"]) + ([] if v["items"] else [v["description"]]))
 
 
 def _by_pos(i):
@@ -86,7 +101,7 @@ def _by_pos(i):
 
 def _same_place(o, v):
     p, q = sorted(o["items"], key=_by_pos), sorted(v["items"], key=_by_pos)
-    return len(p) == len(q) and all(
+    return len(p) > 0 and len(p) == len(q) and all(
         a["x"] is not None and b["x"] is not None and math.hypot(a["x"] - b["x"], a["y"] - b["y"]) <= MOVE_TOLERANCE for a, b in zip(p, q)
     )
 
@@ -108,17 +123,23 @@ def diff_checks(a, b):
     still = []
     for v in added:
         for i, o in enumerate(fixed):
-            if o["kind"] == v["kind"] and o["group"] == v["group"] and o["type"] == v["type"] and (o["sheet"] or "") == (v["sheet"] or "") and _same_place(o, v):
+            if o["kind"] == v["kind"] and o["group"] == v["group"] and o["type"] == v["type"] and (o["sheet"] or "") == (v["sheet"] or "") and live(o) == live(v) and _same_place(o, v):
                 del fixed[i]
                 unchanged.append(v)
                 break
         else:
             still.append(v)
-    return {"added": sorted(still, key=order), "fixed": sorted(fixed, key=order), "unchanged": unchanged}
+    # Silenced violations (exclusions, ignored rules) alone are not new problems, nor fixed ones.
+    unchanged += [v for v in still if not live(v)]
+    return {"added": sorted([v for v in still if live(v)], key=order), "fixed": sorted([v for v in fixed if live(v)], key=order), "unchanged": unchanged}
 
 
 def md(s):
-    return re.sub(r"([\\`*_{}\[\]<>|])", r"\\\1", str(s)).replace("\n", " ")
+    """Text from a design as Markdown that can't format, link or notify: `@team` and `#123` get a
+    zero-width space after the sign so GitHub makes no mention or issue link of them."""
+    t = re.sub(r"([\\`*_{}\[\]<>|])", r"\\\1", str(s)).replace("\n", " ")
+    t = re.sub(r"([@#])(?=\w)", "\\1\u200b", t)
+    return t.replace("://", ":\u200b//")  # no autolinks
 
 
 def comment(results, run_url=None, project=None):
@@ -162,6 +183,12 @@ def comment(results, run_url=None, project=None):
     return "\n".join(lines) + "\n"
 
 
+def failed(message, project=None):
+    """A comment saying a check could not run (instead of silence, or a wrong comparison)."""
+    return "\n".join([comment_id(project), f"### KiCad checks{f' · {md(project)}' if project else ''}", "",
+                      f"⚠️ The checks could not be compared: {md(message)}", "", "<sub>📍 KiVi · checks</sub>"]) + "\n"
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -170,7 +197,13 @@ def main(argv=None):
     c.add_argument("--drc", nargs=2, metavar=("BASE", "HEAD"))
     c.add_argument("--run-url")
     c.add_argument("--project", help="the project's name, when the repository has several")
+    f = sub.add_parser("failed")
+    f.add_argument("--message", required=True)
+    f.add_argument("--project")
     args = ap.parse_args(argv)
+    if args.cmd == "failed":
+        sys.stdout.write(failed(args.message, args.project))
+        return 0
     results = {}
     for kind in ("erc", "drc"):
         pair = getattr(args, kind)

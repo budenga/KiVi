@@ -201,14 +201,32 @@ fn is_design_file(rel: &Path) -> bool {
     if name == "sym-lib-table" || name == "fp-lib-table" {
         return true;
     }
-    matches!(rel.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).as_deref(), Some("kicad_pro" | "kicad_sch" | "kicad_pcb" | "kicad_dru" | "kicad_wks"))
+    matches!(rel.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).as_deref(), Some("kicad_pro" | "kicad_sch" | "kicad_pcb" | "kicad_dru" | "kicad_wks" | "kicad_sym" | "kicad_mod"))
 }
+
+/// A path component that is safe on every system: it can't be read as an option by
+/// kicad-cli (no leading `-`), and Windows can't read it as a device (`CON`,
+/// `NUL`, `COM1`…), a stream (`a:b`) or a name with a trailing dot or space.
+fn portable_component(c: &str) -> bool {
+    if c.starts_with('-') || c.ends_with('.') || c.ends_with(' ') || c.contains(':') || c.chars().any(|ch| ch.is_control() || "<>\"|?*".contains(ch)) {
+        return false;
+    }
+    let stem = c.split('.').next().unwrap_or("").to_ascii_uppercase();
+    let reserved = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || ((stem.starts_with("COM") || stem.starts_with("LPT")) && stem.len() == 4 && stem.as_bytes()[3].is_ascii_digit());
+    !reserved
+}
+
+/// Limits for what a page may hand over: the number of files, each file, and the whole.
+const MAX_FILES: usize = 4000;
+const MAX_FILE: usize = 128 * 1024 * 1024;
+const MAX_TOTAL: usize = 512 * 1024 * 1024;
 
 /// A project path from the page, as a safe relative path: no `..`, no absolute
 /// or drive paths, no backslashes, only KiCad design files.
 fn safe_rel(path: &str) -> Result<PathBuf, String> {
     let bad = path.is_empty() || path.contains('\\') || path.contains('\0') || path.starts_with('/') || path.as_bytes().get(1) == Some(&b':');
-    if bad || path.split('/').any(|c| c.is_empty() || c == "." || c == "..") {
+    if bad || path.split('/').any(|c| c.is_empty() || c == "." || c == ".." || !portable_component(c)) {
         return Err(format!("{path}: not a path inside the project"));
     }
     let rel = PathBuf::from(path);
@@ -219,6 +237,7 @@ fn safe_rel(path: &str) -> Result<PathBuf, String> {
 }
 
 /// A temporary folder holding a project's files; removed when dropped.
+#[derive(Debug)]
 pub struct Scratch(PathBuf);
 
 impl Scratch {
@@ -231,11 +250,25 @@ impl Scratch {
         static COUNTER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
         let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        sweep_stale();
         let dir = std::env::temp_dir().join(format!("kivi-cli-{}-{n}-{nonce}", std::process::id()));
-        std::fs::create_dir_all(&dir).map_err(|e| format!("Couldn't make a temporary folder: {e}"))?;
+        // Not recursive, and refuses a name that exists (a planted symlink): other users of a
+        // shared /tmp can't read the project or redirect it. Mode 0700 on Unix.
+        let mut b = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
+        b.create(&dir).map_err(|e| format!("Couldn't make a temporary folder: {e}"))?;
         let scratch = Scratch(dir); // removed on any error below
+        if files.len() > MAX_FILES || files.iter().map(|f| f.text.len()).sum::<usize>() > MAX_TOTAL || files.iter().any(|f| f.text.len() > MAX_FILE) {
+            return Err("The project is too large to check".into());
+        }
+        let mut seen = std::collections::HashSet::new();
         for f in files {
             let rel = safe_rel(&f.path)?;
+            // Case-insensitive file systems would let two paths overwrite each other.
+            if !seen.insert(f.path.to_lowercase()) {
+                return Err(format!("{}: listed twice (names differ only in case)", f.path));
+            }
             let full = scratch.0.join(&rel);
             if let Some(parent) = full.parent() {
                 std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -244,6 +277,22 @@ impl Scratch {
         }
         Ok(scratch)
     }
+}
+
+/// Remove `kivi-cli-*` folders older than a day (left by a run that was killed).
+fn sweep_stale() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let Ok(entries) = std::fs::read_dir(std::env::temp_dir()) else { return };
+        let day = std::time::Duration::from_secs(24 * 3600);
+        for e in entries.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let old = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|a| a > day);
+            if name.starts_with("kivi-cli-") && old && e.file_type().is_ok_and(|t| t.is_dir() && !t.is_symlink()) {
+                let _ = std::fs::remove_dir_all(e.path());
+            }
+        }
+    });
 }
 
 impl Drop for Scratch {
@@ -255,16 +304,28 @@ impl Drop for Scratch {
 /// `kicad-cli` next to the linked `kicad` program.
 fn cli_of(program: &str) -> Result<PathBuf, String> {
     let program = find_program(Path::new(program)).ok_or("KiCad isn't there any more: link it again in Settings")?;
-    Ok(program.with_file_name(format!("kicad-cli{EXE}")))
+    let cli = program.with_file_name(format!("kicad-cli{EXE}"));
+    // The program comes from the page (Settings → KiCad is kept in the page's storage, as for
+    // kicad_open); at least it must be KiCad's own kicad-cli next to a `kicad` program.
+    if !cli.is_file() {
+        return Err("kicad-cli isn't next to the linked KiCad: link it again in Settings".into());
+    }
+    Ok(cli)
 }
 
-/// Drop what could carry a credential from a child's environment: KiVi keeps
-/// its tokens in the credential store, but the shell that started it may not.
-fn without_tokens(cmd: &mut Command) {
-    for (k, _) in std::env::vars() {
+/// Names a kicad-cli child may inherit. Everything else is dropped (an allowlist, not
+/// a list of bad names): KiCad expands `${NAME}` text variables from the environment
+/// into what it renders, so a hostile project could otherwise copy a secret into a PDF
+/// or BOM that the user then sends on.
+const ENV_ALLOW: &[&str] = &["PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "TEMP", "TMP", "DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "XDG_DATA_DIRS", "XDG_CONFIG_DIRS", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "SYSTEMROOT", "WINDIR", "APPDATA", "LOCALAPPDATA", "USERPROFILE", "PROGRAMFILES", "COMSPEC", "PATHEXT", "APPDIR", "APPIMAGE", "GTK_USE_PORTAL", "GTK_THEME", "GDK_BACKEND", "GIO_EXTRA_MODULES", "GTK_PATH", "GTK_EXE_PREFIX", "GTK_DATA_PREFIX", "GSETTINGS_SCHEMA_DIR", "LD_LIBRARY_PATH", "DBUS_SESSION_BUS_ADDRESS", "ARGV0", "OWD"];
+
+fn clean_env(cmd: &mut Command) {
+    cmd.env_clear();
+    for (k, v) in std::env::vars() {
         let up = k.to_ascii_uppercase();
-        if ["TOKEN", "SECRET", "PASSWORD", "API_KEY", "APIKEY", "CREDENTIAL"].iter().any(|w| up.contains(w)) || up.starts_with("GITHUB_") || up.starts_with("GITLAB_") || up == "GH_TOKEN" {
-            cmd.env_remove(&k);
+        if ENV_ALLOW.contains(&up.as_str()) || up.starts_with("KICAD") {
+            // KICAD*: the user's library paths (KICAD9_3DMODEL_DIR…), which are not secrets.
+            cmd.env(k, v);
         }
     }
 }
@@ -277,8 +338,8 @@ fn run_cli(cli: &Path, args: &[&str], cwd: &Path, timeout: std::time::Duration) 
     let err = out.try_clone().map_err(|e| e.to_string())?;
     let mut cmd = Command::new(cli);
     cmd.args(args).current_dir(cwd).stdin(Stdio::null()).stdout(Stdio::from(out)).stderr(Stdio::from(err));
+    clean_env(&mut cmd);
     outside_appimage(&mut cmd);
-    without_tokens(&mut cmd);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -330,10 +391,22 @@ pub async fn kicad_check(program: String, files: Vec<ProjectFile>, kind: String,
             vec!["pcb", "drc", "--format", "json", "--severity-all", "--schematic-parity", "-o", "kivi-report.json", &target_name]
         };
         run_cli(&cli, &args, work.dir(), CLI_TIMEOUT)?;
-        std::fs::read_to_string(work.dir().join("kivi-report.json")).map_err(|_| "kicad-cli wrote no report".to_string())
+        read_report(&work.dir().join("kivi-report.json"))
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// A report, at most 64 MB (a board with huge numbers of violations is still far below).
+fn read_report(path: &Path) -> Result<String, String> {
+    use std::io::Read;
+    let f = std::fs::File::open(path).map_err(|_| "kicad-cli wrote no report".to_string())?;
+    let mut text = String::new();
+    f.take(64 * 1024 * 1024 + 1).read_to_string(&mut text).map_err(|e| format!("The report couldn't be read: {e}"))?;
+    if text.len() > 64 * 1024 * 1024 {
+        return Err("The report is too large".into());
+    }
+    Ok(text)
 }
 
 /// The AppImage's launcher points GTK, GIO and XDG_DATA_DIRS into the image
@@ -476,7 +549,7 @@ mod tests {
         for ok in ["a.kicad_pro", "sub/dir/b.KICAD_SCH", "fp-lib-table", "x/sym-lib-table", "r.kicad_dru"] {
             assert!(safe_rel(ok).is_ok(), "{ok}");
         }
-        for bad in ["", "/etc/passwd", "../a.kicad_pcb", "a/../../b.kicad_pcb", "a//b.kicad_pcb", "./a.kicad_pcb", "C:/x.kicad_pcb", "a\\b.kicad_pcb", "notes.txt", "a.kicad_pcb.sh", "a/.kicad_x", "evil\0.kicad_pcb"] {
+        for bad in ["-x/a.kicad_pcb", "--help.kicad_sch", "p/-o.kicad_pcb", "CON.kicad_sch", "p/com1.kicad_pcb", "a:stream.kicad_sch", "a.kicad_sch.", "a .kicad_pcb ", "", "/etc/passwd", "../a.kicad_pcb", "a/../../b.kicad_pcb", "a//b.kicad_pcb", "./a.kicad_pcb", "C:/x.kicad_pcb", "a\\b.kicad_pcb", "notes.txt", "a.kicad_pcb.sh", "a/.kicad_x", "evil\0.kicad_pcb"] {
             assert!(safe_rel(bad).is_err(), "{bad}");
         }
     }
@@ -499,6 +572,40 @@ mod tests {
         assert!(Scratch::with_files(&bad).is_err());
         let after = std::fs::read_dir(std::env::temp_dir()).unwrap().filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().starts_with(&format!("kivi-cli-{}-", std::process::id()))).count();
         assert_eq!(before, after);
+    }
+
+    #[test]
+    fn scratch_refuses_case_duplicates_and_oversize() {
+        let dup = vec![ProjectFile { path: "A.kicad_pcb".into(), text: "".into() }, ProjectFile { path: "a.kicad_pcb".into(), text: "".into() }];
+        assert!(Scratch::with_files(&dup).unwrap_err().contains("listed twice"));
+        let many: Vec<ProjectFile> = (0..MAX_FILES + 1).map(|i| ProjectFile { path: format!("f{i}.kicad_sch"), text: String::new() }).collect();
+        assert!(Scratch::with_files(&many).unwrap_err().contains("too large"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn scratch_is_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let s = Scratch::with_files(&[ProjectFile { path: "a.kicad_pro".into(), text: "{}".into() }]).unwrap();
+        assert_eq!(std::fs::metadata(s.dir()).unwrap().permissions().mode() & 0o777, 0o700);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_child_environment_is_an_allowlist() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = temp("env");
+        let sh = dir.join("env.sh");
+        std::fs::write(&sh, "#!/bin/sh\nenv > out.txt\n").unwrap();
+        std::fs::set_permissions(&sh, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::env::set_var("SSH_AUTH_SOCK", "/tmp/secret-sock");
+        std::env::set_var("AWS_ACCESS_KEY_ID", "AKIAEXAMPLE");
+        std::env::set_var("KICAD9_3DMODEL_DIR", "/opt/models");
+        run_cli(&sh, &[], &dir, std::time::Duration::from_secs(5)).unwrap();
+        let out = std::fs::read_to_string(dir.join("out.txt")).unwrap();
+        assert!(!out.contains("SSH_AUTH_SOCK") && !out.contains("AKIAEXAMPLE"), "{out}");
+        assert!(out.contains("KICAD9_3DMODEL_DIR=/opt/models") && out.contains("PATH="));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[cfg(unix)]
