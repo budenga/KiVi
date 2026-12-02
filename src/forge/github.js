@@ -9,7 +9,7 @@
 
 import { COMPARED, SOURCE_FILES } from "../project.js";
 import { ISSUE_LABEL, LABEL_COLOUR, LABEL_DESCRIPTION, closingNumbers, comment, encodeBody, issueThread } from "../review.js";
-import { TEMPLATE_DIR, decodeChecklist, isChecklist, parseTemplate } from "../checklist.js";
+import { TEMPLATE_DIR, decodeChecklist, isChecklist, readTemplates } from "../checklist.js";
 
 const API = "https://api.github.com";
 const WEB = "https://github.com";
@@ -754,11 +754,12 @@ export class GitHubReviews {
 /** A conversation comment as a checklist record: {id, body, url, author}. */
 const checklistRecord = (c) => ({ id: c.id, body: c.body ?? "", url: c.html_url, author: c.user?.login ?? null });
 
-/** The pull request's KiVi checklist (its first comment with the marker), or null. At most 3 pages of 100 comments. */
+/** The pull request's KiVi checklist (its oldest comment with the marker), or null. At most 3 pages of 100 comments. */
 async function findChecklist(owner, repo, pr, token, fetchFn = null) {
   for (let page = 1; page <= 3; page++) {
     const batch = await request(`/repos/${owner}/${repo}/issues/${pr}/comments?per_page=100&page=${page}`, { token, fetch: fetchFn });
-    const hit = batch.findLast((c) => isChecklist(c.body)); // the newest real one
+    // The oldest real one: only one is ever added (a second is refused), so a later copy is somebody pasting one.
+    const hit = batch.find((c) => isChecklist(c.body));
     if (hit) return checklistRecord(hit);
     if (batch.length < 100) return null;
   }
@@ -775,13 +776,8 @@ async function checklistTemplates(owner, repo, ref, token = null) {
     throw e;
   }
   const src = new GitHubSource({ owner, repo, ref, token });
-  const files = (Array.isArray(list) ? list : []).filter((f) => f.type === "file" && /\.md$/i.test(f.name)).slice(0, 20);
-  const out = [];
-  for (const f of files) {
-    const t = parseTemplate(f.name.replace(/\.md$/i, ""), await src.readText(f.path).catch(() => ""));
-    if (t) out.push(t);
-  }
-  return out;
+  const names = (Array.isArray(list) ? list : []).filter((f) => f.type === "file").map((f) => f.name);
+  return readTemplates(names, (name) => src.readText(`${TEMPLATE_DIR}/${name}`));
 }
 
 /** "7/15" data for a pull request row: {done, total} or null (no checklist). One request unless it has many comments. */

@@ -326,7 +326,9 @@ Adding and ticking needs what comments already need (GitHub: pull requests and
 issues write; GitLab: Developer on the project).
 
 Your own templates are Markdown files in `.kivi/checklists/` of the repository
-(read at the pull request's head commit):
+(read at the pull request's head commit, so a contributor's pull request can change them: the
+checklist is posted under *your* name when you pick one, so look at it before adding it from a
+pull request you don't trust):
 
 ```markdown
 # Bench bring-up

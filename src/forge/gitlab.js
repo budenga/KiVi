@@ -11,7 +11,7 @@
 
 import { COMPARED, SOURCE_FILES } from "../project.js";
 import { ISSUE_LABEL, LABEL_COLOUR, LABEL_DESCRIPTION, closingNumbers, comment, encodeBody, issueThread } from "../review.js";
-import { TEMPLATE_DIR, decodeChecklist, isChecklist, parseTemplate } from "../checklist.js";
+import { TEMPLATE_DIR, decodeChecklist, isChecklist, readTemplates } from "../checklist.js";
 
 const HOST = "gitlab.com";
 const WEB = `https://${HOST}`;
@@ -655,12 +655,12 @@ export class GitLabReviews {
 
 const checklistRecord = (n, url = null) => ({ id: n.id, body: n.body ?? "", url, author: n.author?.username ?? null });
 
-/** The merge request's KiVi checklist (its first note with the marker), or null. At most 3 pages of 100 notes. */
+/** The merge request's KiVi checklist (its oldest note with the marker), or null. At most 3 pages of 100 notes. */
 async function findChecklist(nwo, mr, token, fetchFn = null) {
   const url = `/projects/${pid(nwo)}/merge_requests/${mr}`;
   const notes = await pages(`${url}/notes?sort=asc&order_by=created_at`, token, { max: 3, fetch: fetchFn });
-  const hit = notes.findLast((n) => !n.system && isChecklist(n.body)); // the newest real one
-  if (!hit && notes.length >= 300) throw new Error("This merge request has too many notes to look for the checklist");
+  const hit = notes.find((n) => !n.system && isChecklist(n.body)); // the oldest real one (a later copy is somebody pasting one)
+  if (!hit && notes.truncated) throw new Error("This merge request has too many notes to look for the checklist");
   return hit ? checklistRecord(hit, `${WEB}/${nwo}/-/merge_requests/${mr}#note_${hit.id}`) : null;
 }
 
@@ -675,13 +675,8 @@ async function checklistTemplates(owner, repo, ref, token = null) {
     throw e;
   }
   const src = new GitLabSource({ owner, repo, ref, token });
-  const files = (Array.isArray(list) ? list : []).filter((f) => f.type === "blob" && /\.md$/i.test(f.name)).slice(0, 20);
-  const out = [];
-  for (const f of files) {
-    const t = parseTemplate(f.name.replace(/\.md$/i, ""), await src.readText(f.path).catch(() => ""));
-    if (t) out.push(t);
-  }
-  return out;
+  const names = (Array.isArray(list) ? list : []).filter((f) => f.type === "blob").map((f) => f.name);
+  return readTemplates(names, (name) => src.readText(`${TEMPLATE_DIR}/${name}`));
 }
 
 /** {done, total} of a merge request's checklist, or null. Signed out GitLab answers 401 for notes: null then. */

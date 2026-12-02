@@ -156,6 +156,7 @@ async function checkChecklist(row) {
 const SIGNED_OUT_CHECKLISTS = 5;
 let signedOutChecked = 0;
 async function checkChecklists(rows) {
+  signedOutChecked = 0; // the allowance is per listing: a Reload or another view asks again
   const queue = [...rows];
   const worker = async () => {
     for (let row; (row = queue.shift()); ) {
