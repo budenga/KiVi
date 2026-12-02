@@ -176,14 +176,21 @@ async function idb(mode, fn) {
 // repositories can't show up.
 
 /** Bump when extractParts changes what it returns: older lists are then rebuilt. */
-const PARTS_VERSION = 1;
+const PARTS_VERSION = 2; // 2: alternate part-number fields (`x`), board-only parts with a part number, tolerant field names
 let partsDb = null;
 function partsStore() {
   if (!partsDb) {
     partsDb = new Promise((resolve, reject) => {
       const req = indexedDB.open("kivi-parts", 1);
       req.onupgradeneeded = () => req.result.createObjectStore("parts");
-      req.onsuccess = () => resolve(req.result);
+      req.onsuccess = () => {
+        // Let a deleteDatabase (sign-out, account switch) through: a connection that stays open would block it.
+        req.result.onversionchange = () => {
+          req.result.close();
+          partsDb = null;
+        };
+        resolve(req.result);
+      };
       req.onerror = () => reject(req.error);
     });
     partsDb.catch(() => (partsDb = null)); // a failed open isn't remembered: try again next time
@@ -208,10 +215,22 @@ function loadParts() {
         vals.onerror = () => reject(vals.error);
       });
     } catch {
-      /* no IndexedDB: the index lasts for this page only */
+      partsLoaded = null; // a failed first open: the stored lists are read at the next try
     }
   })());
 }
+/** Forget every part list (memory and the open connection): the account changed, its boards aren't the next one's. */
+function dropPartsIndex() {
+  partsIndex.clear();
+  partsJobs.clear();
+  partsLoaded = null;
+  partsDb?.then((d) => d.close(), () => {});
+  partsDb = null;
+}
+window.addEventListener("kivi:account-caches-cleared", () => {
+  dropPartsIndex();
+  window.dispatchEvent(new CustomEvent("kivi:parts"));
+});
 /** Remember a board's parts (successes only; an empty list is a real answer for a board without parts). */
 async function putParts(k, parts) {
   if (!Array.isArray(parts)) return;
@@ -555,7 +574,8 @@ export function initProjects({ grid, status, filter, add = null, onWatched = nul
 
   let lastPartsSig = "";
   /** What a re-render would change in a part search: which projects match, how often, how many boards are unread. */
-  const partsSig = (found, unindexed) => `${found.map((h) => `${h.project.key}:${h.count}`).join(",")}|${unindexed}`;
+  const partsSig = (found) => found.map((h) => `${h.project.key}:${h.count}`).join(",");
+  const noteText = (n) => `Searching parts of the boards seen so far: ${n} not indexed yet (a board is read when its card is shown).`;
   function render() {
     renderQueued = false;
     const all = projects();
@@ -565,17 +585,20 @@ export function initProjects({ grid, status, filter, add = null, onWatched = nul
     const found = searchProjects(all, partsIndex, q, thumbKey);
     const hitsOf = new Map(found.map((h) => [h.project.key, h]));
     const named = (p) => `${p.name} ${p.nwo ?? p.folder} ${p.dir ?? ""} ${p.local ? "" : forge(p.forge).name}`.toLowerCase().includes(q);
-    const shown = q ? [...found.map((h) => h.project), ...all.filter((p) => !hitsOf.has(p.key) && named(p))] : all;
+    // A project named like the query comes first (typing "usb" looks for the usb-hub), then those with matching parts.
+    const byName = q ? all.filter(named) : [];
+    const nameKeys = new Set(byName.map((p) => p.key));
+    const shown = q ? [...byName, ...found.map((h) => h.project).filter((p) => !nameKeys.has(p.key))] : all;
     const unindexed = q ? all.filter((p) => p.pcb && !tooBig(p) && !partsIndex.has(thumbKey(p))).length : 0;
     observer.disconnect();
     more.disconnect();
     const page = shown.slice(0, limit);
-    lastPartsSig = partsSig(found, unindexed);
+    lastPartsSig = partsSig(found);
     const rows =
       page.map(cardHtml).join("") +
       (shown.length > page.length ? `<li class="project-more"><button type="button" class="btn">Show more (${shown.length - page.length} left)</button></li>` : "");
     grid.innerHTML =
-      (q && unindexed ? `<li class="muted project-empty part-note">Searching parts of the boards seen so far: ${unindexed} not indexed yet (a board is read when its card is shown).</li>` : "") +
+      (q && unindexed ? `<li class="muted project-empty part-note">${noteText(unindexed)}</li>` : "") +
       (rows || `<li class="muted project-empty">${all.length ? "No project matches the filter" : scan ? "Looking for KiCad projects…" : "No KiCad projects found"}</li>`);
     const moreRow = grid.querySelector(".project-more");
     if (moreRow) {
@@ -623,12 +646,20 @@ export function initProjects({ grid, status, filter, add = null, onWatched = nul
       if (!q) return;
       const all = projects();
       const unindexed = all.filter((p) => p.pcb && !tooBig(p) && !partsIndex.has(thumbKey(p))).length;
-      if (partsSig(searchProjects(all, partsIndex, q, thumbKey), unindexed) !== lastPartsSig) queueRender();
+      // A different result rebuilds the grid; only a changed count of unread boards just rewrites the note (a rebuild would
+      // close an open card menu and drop the focus).
+      if (partsSig(searchProjects(all, partsIndex, q, thumbKey)) !== lastPartsSig) queueRender();
+      else {
+        const note = grid.querySelector(".part-note");
+        if (note) note.textContent = noteText(unindexed);
+      }
     }, 500);
   });
+  let typing = null;
   filter.addEventListener("input", () => {
     limit = PAGE;
-    render();
+    clearTimeout(typing);
+    typing = setTimeout(render, 120); // a search over every part is not run per keystroke
   });
 
   // Linking or unlinking KiCad in Settings greys "Open in KiCad" in or out.

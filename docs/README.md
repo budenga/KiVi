@@ -594,9 +594,12 @@ Only boards of cards that have been shown are indexed: the gallery loads cards a
 page at a time, so a part on a board further down is found once you have
 scrolled to its page (a thumbnail cached by an earlier version is read again in
 the background to index it). Boards over 30 MB aren't indexed. Part numbers stay
-in the browser's local storage on this computer (`kivi-parts`, no tokens) and
-signing out doesn't clear them; they never show up in results for repositories
-the gallery doesn't list.
+in the browser's local storage on this computer (`kivi-parts`, no tokens); signing out or switching
+account deletes them, and they never show up in results for repositories the gallery doesn't list.
+A word matches at its start or after a separator (`358` doesn't find `LM358DR`, `LM3` does); the
+part number is read from `MPN`, `Manufacturer Part Number`, `Part Number`… whatever the case, and
+LCSC, JLC, Mouser and DigiKey numbers (and `MPN_ALT`) are searchable too. After an update that
+changes what is indexed, a card's board is read once more in the background.
 
 ## Links into the viewer
 

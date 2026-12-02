@@ -104,7 +104,7 @@ README doesn't: conventions, environment and pitfalls.
     SHA). 48 cards per page; boards over 30 MB get no thumbnail.
   - **Part search** (`src/search/parts.js`, pure): the same worker that renders a
     board thumbnail returns its parts (`extractParts`: `{r, v, f, m}` = reference,
-    value, library id, MPN property), stored in the IndexedDB database `kivi-parts` (deleted by `clearAccountCaches` when the account changes or signs out)
+    value, library id, MPN property), stored in the IndexedDB database `kivi-parts` (deleted by `clearAccountCaches` when the account changes or signs out); the open connection closes on `onversionchange` and `kivi:account-caches-cleared` empties the memory copy (`dropPartsIndex`), or the delete would wait for the page to unload. `PARTS_VERSION` 2: field names compared without case/space/`_`/`.`/`-`, alternates (`x`: LCSC, JLC, Mouser, DigiKey, MPN_ALT) searchable, board-only footprints with a part number kept. The unindexed-boards note is rewritten in place (a grid rebuild closes an open card menu); the filter is debounced 120 ms; a project named like the query is listed first. Boards whose parts extraction fails are read again each session (no failure marker yet)
     (same keys as `kivi-thumbs`, successes only) and held in memory; the gallery
     filter (`#project-filter`) runs `searchProjects` over the gallery's own
     projects (`projects()`, so only what the current account and local projects

@@ -138,3 +138,7 @@
 .fab { width: 52px; height: 52px; border-radius: 50%; display: grid; place-items: center; background: var(--accent); color: var(--accent-ink); border: 0; cursor: pointer; box-shadow: 0 6px 18px rgb(0 0 0 / 0.45); }
 .fab:hover { filter: brightness(1.08); }
 .project-grid { padding-bottom: 72px; } /* the last row stays clear of "+" */
+
+/* Part search chips on a card: wrap, and cut a long value instead of running past the card. */
+.part-hits { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.part-hit { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

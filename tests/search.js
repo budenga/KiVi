@@ -65,4 +65,21 @@ const P = (r, v, f, m = "") => ({ r, v, f, m });
 }
 
 print(failures ? `${failures} failed` : "all passed");
+// Field names in any case, distributor numbers searchable, board-only parts with a part number kept
+{
+  const fp = (reference, properties, attrs = []) => ({ reference, value: "v", libId: "L:F", properties, attrs });
+  const parts = extractParts({ footprints: [
+    fp("D1", { MANUFACTURER_PART_NUMBER: "SS14", "LCSC Part": "C2480" }),
+    fp("U1", { "mfr. no.": "ABC123" }),
+    fp("J16", { MPN: "95157-440LF" }, ["smd", "board_only"]),
+    fp("FID1", {}, ["board_only"]),
+    fp("REF**", {}),
+  ] });
+  check(parts.find((p) => p.r === "D1")?.m === "SS14", "an upper-case field name is read");
+  check(parts.find((p) => p.r === "U1")?.m === "ABC123", "'mfr. no.' is a part number field");
+  check(parts.some((p) => p.r === "J16"), "a board-only footprint with a part number is a part");
+  check(!parts.some((p) => p.r === "FID1" || p.r === "REF**"), "fiducials and REF** are not");
+  check(searchProjects([{ key: "a" }], new Map([["a", parts]]), "C2480", (p) => p.key).length === 1, "an LCSC number finds the part");
+}
+
 finish(failures);
