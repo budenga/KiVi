@@ -46,6 +46,9 @@ export function relevantChanges(changes, subject) {
  * a commit of another branch. Commits without a `parent` field (undefined)
  * fall back to the next list entry, which is right for a linear history only.
  *
+ * A commit may carry `file` (the file's path at that commit) and `parentFile` (at its parent): they differ
+ * where the file was renamed, which a local copy follows (git2's similarity detection).
+ *
  * An entry says `added` when the file did not exist at the parent, and `root`
  * when there is no parent at all. `added` without `root` means the file was
  * created or renamed there: older history under another name isn't followed.
@@ -65,7 +68,7 @@ export async function historyPage(commits, from, subject, deps, { maxPairs = 10,
     const known = newer.parent !== undefined;
     let older = null;
     if (known) {
-      if (newer.parent) older = commits[i + 1]?.sha === newer.parent ? commits[i + 1] : { sha: newer.parent };
+      if (newer.parent) older = commits[i + 1]?.sha === newer.parent ? commits[i + 1] : { sha: newer.parent, ...(newer.parentFile && { file: newer.parentFile }) };
     } else {
       older = commits[i + 1] ?? null;
       if (!older && !exhausted) return { entries, next: i, examined, needMore: true, done: false, renamedAtEnd };

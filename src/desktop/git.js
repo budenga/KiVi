@@ -160,7 +160,12 @@ function localHistory(folder, root, history) {
     folder,
     remote: false,
     // The branch checked out, or the commit being viewed.
-    fileCommits: async (file, offset, count) => (await invoke("git_log", { path: root, limit: offset + count, rev: history.viewing() ?? null, file: prefix + file })).slice(offset),
+    // Each commit says under which name the file was there (a rename is followed back): `file` / `parentFile`, relative like `file`.
+    fileCommits: async (file, offset, count) => {
+      const rel = (p) => (p?.startsWith(prefix) ? p.slice(prefix.length) : undefined);
+      const list = await invoke("git_log", { path: root, limit: offset + count, rev: history.viewing() ?? null, file: prefix + file });
+      return list.slice(offset).map(({ path, parent_path, ...c }) => ({ ...c, file: rel(path), parentFile: rel(parent_path) }));
+    },
     // A commit where the file doesn't exist reads as absent; any other failure (a busy repository, a bad
     // revision) is an error, never an empty file: it would show every part as added or removed.
     readAt: async (c, file) => {

@@ -51,10 +51,11 @@ export function mountHistory(el, app, subject, file, renderOpts = {}) {
   const st = { commits: [], exhausted: false, next: 0, entries: [], used: 0, loading: false, started: false, error: null, empty: false, listed: 0, reads: 0, renamedAtEnd: false };
 
   const read = (c) => {
-    const k = `${file}@${keyOf(c)}`;
+    const path = c.file ?? file; // another name than the subject's file once it was renamed
+    const k = `${path}@${keyOf(c)}`;
     if (!texts.has(k)) {
       if (!p.readCosts || p.readCosts()) st.reads++;
-      texts.set(k, p.readAt(c, file).catch((e) => (texts.delete(k), Promise.reject(e)))); // a failed read is never kept
+      texts.set(k, p.readAt(c, path).catch((e) => (texts.delete(k), Promise.reject(e)))); // a failed read is never kept
     }
     return texts.get(k);
   };
