@@ -52,18 +52,24 @@ def parse_report(report, kind):
     if not isinstance(report, dict) or not isinstance(report.get("sheets" if kind == "erc" else "violations"), list):
         raise ValueError(f"not a KiCad {kind.upper()} report this script understands")
     out = []
+    # kicad-cli 10 reports ERC positions 100 times too small (see src/checks/model.js); only KiCad 10 is scaled.
+    scale = 100 if kind == "erc" and str(report.get("kicad_version", "")).startswith("10.") else 1
+
+    def pos(it, axis):
+        v = (it.get("pos") or {}).get(axis)
+        return None if v is None else v * scale
 
     def add(v, sheet, group):
         out.append({
             "kind": kind,
-            "severity": v.get("severity", "error"),
+            "severity": "exclusion" if v.get("excluded") else v.get("severity", "error"),
             "type": v.get("type", "unknown"),
             "description": v.get("description", ""),
             "sheet": sheet,
             "group": group,
             "items": [
                 {"description": it.get("description", ""), "ref": item_ref(it.get("description")), "net": item_net(it.get("description")),
-                 "x": (it.get("pos") or {}).get("x"), "y": (it.get("pos") or {}).get("y")}
+                 "uuid": it.get("uuid"), "x": pos(it, "x"), "y": pos(it, "y")}
                 for it in v.get("items", [])
             ],
         })
@@ -76,7 +82,17 @@ def parse_report(report, kind):
         for group in ("violations", "unconnected_items", "schematic_parity"):
             for v in report.get(group, []):
                 add(v, None, group)
-    return sorted(out, key=order)
+    result = sorted(out, key=order)
+    ignored = {c.get("key") for c in report.get("ignored_checks", []) if isinstance(c, dict) and c.get("key")}
+    return ParsedReport(result, ignored)
+
+
+class ParsedReport(list):
+    """The violations, plus the rule types the project set to "ignore" (a vanished violation of one is silenced, not fixed)."""
+
+    def __init__(self, items, ignored):
+        super().__init__(items)
+        self.ignored = ignored
 
 
 def order(v):
@@ -112,10 +128,16 @@ def diff_checks(a, b):
     for v in a:
         left.setdefault(key(v), []).append(v)
     unchanged, added = [], []
+
+    def uuids(v):
+        return ",".join(sorted(i.get("uuid") or "" for i in v["items"]))
+
     for v in b:
         lst = left.get(key(v))
         if lst:
-            lst.pop()
+            # Among look-alikes (several dangling vias...) the one on the same objects is the same violation.
+            idx = next((n for n, o in enumerate(lst) if uuids(o) and uuids(o) == uuids(v)), len(lst) - 1)
+            lst.pop(idx)
             unchanged.append(v)
         else:
             added.append(v)
@@ -131,21 +153,22 @@ def diff_checks(a, b):
             still.append(v)
     # Silenced violations (exclusions, ignored rules) alone are not new problems, nor fixed ones.
     unchanged += [v for v in still if not live(v)]
-    return {"added": sorted([v for v in still if live(v)], key=order), "fixed": sorted([v for v in fixed if live(v)], key=order), "unchanged": unchanged}
+    return {"added": sorted([v for v in still if live(v)], key=order), "fixed": sorted([v for v in fixed if live(v) and v["type"] not in getattr(b, "ignored", ())], key=order), "unchanged": unchanged}
 
 
 def md(s):
     """Text from a design as Markdown that can't format, link or notify: `@team` and `#123` get a
     zero-width space after the sign so GitHub makes no mention or issue link of them."""
-    t = re.sub(r"([\\`*_{}\[\]<>|])", r"\\\1", str(s)).replace("\n", " ")
+    t = re.sub(r"([\\`*_{}\[\]<>|~&])", r"\\\1", str(s)).replace("\r", " ").replace("\n", " ")
     t = re.sub(r"([@#])(?=\w)", "\\1\u200b", t)
+    t = re.sub(r"(?i)\bwww\.", "www\u200b.", t)  # GitHub links "www." text without a scheme too
     return t.replace("://", ":\u200b//")  # no autolinks
 
 
 def comment(results, run_url=None, project=None):
     """results: {"erc": diff_checks result, "drc": …} (a missing kind was not run). The comment's Markdown.
     `project` names the project when a repository has several (one comment each)."""
-    lines = [comment_id(project), f"### KiCad checks{f' · {project}' if project else ''}", ""]
+    lines = [comment_id(project), f"### KiCad checks{f' · {md(project)}' if project else ''}", ""]
     pins = []
     marker = {"v": 1, "type": "checks"}
     for name in ("erc", "drc"):

@@ -169,6 +169,20 @@ export const inspectKicad = (path) => invoke("kicad_inspect", { path });
  */
 export const linkKicad = (path) => invoke("kicad_link", { path });
 
+/**
+ * KiCad linked before the app kept the link itself: the page's setting is handed over once (as Settings → Save does),
+ * so Open in KiCad and the checks keep working after the update. Does nothing when the app already has a link.
+ */
+export async function migrateKicadLink() {
+  const k = linkedKicad();
+  if (!k?.program) return;
+  try {
+    if (!(await invoke("kicad_linked"))) await linkKicad(k.program);
+  } catch {
+    // not linkable any more: Settings says so when it opens
+  }
+}
+
 /** A project file inside a folder (`project` relative, with forward slashes). */
 export const projectPath = (folder, project) => `${folder.replace(/[\\/]+$/, "")}/${project}`;
 

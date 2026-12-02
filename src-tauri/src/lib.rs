@@ -290,6 +290,7 @@ pub fn run() {
             read_kicad_file,
             kicad::kicad_inspect,
             kicad::kicad_link,
+            kicad::kicad_linked,
             kicad::kicad_open,
             kicad::kicad_check,
             kicad::kicad_export,

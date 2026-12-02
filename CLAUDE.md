@@ -508,6 +508,16 @@ README doesn't: conventions, environment and pitfalls.
 
 ## ERC/DRC checks
 
+- KiCad 9/10 reports mark an excluded item with `excluded: true` (severity kept), ERC positions
+  of KiCad 10 are mm/100 (scaled ×100 for `kicad_version` 10.x only; unverified for others), items
+  carry their `uuid` (look-alikes pair by it), `ignored_checks` types count as silenced when a
+  violation of one vanishes. `Scratch::with_files` refuses a project whose design files point out
+  of the folder (`external_reference`: absolute, `..`, `${HOME}`… in Sheetfile, `(uri`, `(model`),
+  since kicad-cli would follow them on this computer; `${KIPRJMOD}` and `${KICAD*}` are fine.
+  `kicad_linked` + `migrateKicadLink` (tauri.js, called by `initHeader`) hand a KiCad linked
+  by an earlier version to the app once. `kicad_inspect` still runs `kicad-cli version` on a
+  path the page gives (with the environment allowlist): the page can still *choose* what to
+  link; what the link file protects against is a program swapped in the page's settings later.
 - Report cache key (cache.js): KiCad's version plus `kicad_context` (name, size and change
   time of the global `sym-lib-table`, `fp-lib-table` and `kicad_common.json`), so changing
   the global tables drops stale reports; the library files' own contents aren't covered.
