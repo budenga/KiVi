@@ -916,6 +916,10 @@ pub struct CommitInfo {
     path: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     parent_path: Option<String>,
+    /// With a path filter: the file's blob at the first parent (under `parent_path`), so the version to compare
+    /// with is the same one the neighbouring list entry holds and is read once.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    parent_blob: Option<String>,
 }
 
 /// The id of `file` in a commit's tree, if it is there.
@@ -931,14 +935,18 @@ fn renamed_from(repo: &Repository, parent: &git2::Commit, c: &git2::Commit, file
     let mut find = git2::DiffFindOptions::new();
     find.renames(true).copies(false).rename_threshold(50);
     diff.find_similar(Some(&mut find)).ok()?;
-    diff.deltas().find(|d| d.status() == git2::Delta::Renamed && d.new_file().path() == Some(Path::new(file))).and_then(|d| d.old_file().path().map(|p| p.to_string_lossy().replace('\\', "/")))
+    let ext = Path::new(file).extension();
+    // A sheet doesn't become a board: only a file of the same kind counts as the same file renamed.
+    diff.deltas().find(|d| d.status() == git2::Delta::Renamed && d.new_file().path() == Some(Path::new(file)) && d.old_file().path().and_then(|p| p.extension()) == ext).and_then(|d| d.old_file().path().map(|p| p.to_string_lossy().replace('\\', "/")))
 }
 
 fn log(repo: &Repository, limit: usize, rev: Option<&str>, file: Option<&str>) -> Result<Vec<CommitInfo>, String> {
     let file = file.filter(|f| !f.is_empty());
     if let Some(f) = file {
         // Repository paths only: no climbing out, no absolute paths.
-        let drive = f.len() >= 2 && f.as_bytes()[1] == b':';
+        // "C:/x" and "C:" are drives; "a:b.kicad_sch" is a file name (legal off Windows).
+        let b = f.as_bytes();
+        let drive = b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b.len() == 2 || b[2] == b'/');
         if f.starts_with('/') || f.contains('\\') || drive || f.contains('\0') || f.split('/').any(|p| p == "..") {
             return Err(format!("not a repository path: {f}"));
         }
@@ -967,6 +975,7 @@ fn log(repo: &Repository, limit: usize, rev: Option<&str>, file: Option<&str>) -
         .filter_map(|c| {
             let path_here = current.clone();
             let mut path_before = current.clone(); // the file's path at the first parent
+            let mut blob_before: Option<git2::Oid> = None;
             let blob = match file {
                 None => None,
                 Some(_) => {
@@ -974,6 +983,7 @@ fn log(repo: &Repository, limit: usize, rev: Option<&str>, file: Option<&str>) -
                     let now = blob_at(&c, &current);
                     let parent = c.parent(0).ok();
                     let before = parent.as_ref().and_then(|p| blob_at(p, &current));
+                    blob_before = before;
                     let same_as_parent = match &parent {
                         None => now.is_none(),
                         Some(_) => before == now,
@@ -984,6 +994,7 @@ fn log(repo: &Repository, limit: usize, rev: Option<&str>, file: Option<&str>) -
                     // New at this path: perhaps the parent had it under another name.
                     if let (Some(_), None, Some(p)) = (now, before, &parent) {
                         if let Some(old) = renamed_from(repo, p, &c, &current) {
+                            blob_before = parent.as_ref().and_then(|p| blob_at(p, &old));
                             path_before = old.clone();
                             current = old;
                         }
@@ -1000,6 +1011,7 @@ fn log(repo: &Repository, limit: usize, rev: Option<&str>, file: Option<&str>) -
                 parent: if file.is_some() { c.parent_id(0).ok().map(|p| p.to_string()) } else { None },
                 path: file.map(|_| path_here),
                 parent_path: file.map(|_| path_before),
+                parent_blob: blob_before.map(|b| b.to_string()),
             })
         })
         .take(limit)
@@ -1612,6 +1624,9 @@ mod tests {
         // The old name alone stops where it was deleted: the rename commit shows it gone.
         let old = log(&repo, 10, None, Some("old/board.kicad_sch")).unwrap();
         assert_eq!(old.iter().map(|c| c.summary.as_str()).collect::<Vec<_>>(), vec!["rename it", "edit under the old name", "add it"]);
+        // The parent's blob is the one the neighbouring entry holds (read once), also across the rename
+        assert_eq!(l[1].parent_blob, l[2].blob);
+        assert_eq!(l[0].parent_blob, l[1].blob);
         assert!(old[0].blob.is_none());
         std::fs::remove_dir_all(base).unwrap();
     }

@@ -367,7 +367,7 @@ async function commits(owner, repo, ref, offset, count, token = null) {
 /** The commits of `ref` that changed one file, newest first (the part history; `offset` is a multiple of `count`). */
 async function fileCommits(owner, repo, ref, path, offset, count, token = null) {
   const page = Math.floor(offset / count) + 1;
-  const batch = await request(`/projects/${pid(nwoOf(owner, repo))}/repository/commits?ref_name=${encodeURIComponent(ref)}&path=${encodeURIComponent(path)}&per_page=${count}&page=${page}`, { token });
+  const batch = await request(`/projects/${pid(nwoOf(owner, repo))}/repository/commits?ref_name=${encodeURIComponent(ref)}&path=${encodeURIComponent(path)}&first_parent=true&per_page=${count}&page=${page}`, { token });
   return batch.map(commitEntry);
 }
 

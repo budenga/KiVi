@@ -426,7 +426,13 @@ README doesn't: conventions, environment and pitfalls.
   and its first parent where the file is new at its name, like `git log --follow`): every
   commit carries `path` / `parent_path` (JS: `file` / `parentFile`, relative to the open
   folder), the history reads the older versions under the older name. Forge sources
-  (`/commits?path=`) don't follow renames. Matching parts by UUID across a re-annotation
+  (`/commits?path=`) don't follow renames. Each commit also carries `parent_blob`, so the version
+  to compare with is read once (the neighbouring entry holds the same blob), and repository
+  paths (`repoFile`, `parentRepoFile`) so a rename from outside the open folder still reads;
+  a rename only counts between files of the same extension. Known and left: net history
+  doesn't show a file's whole-file creation/deletion (parts and PCB nets do), a renamed net's
+  older history is under its old name, GitHub's list isn't first-parent (GitLab's is),
+  `Sort::TOPOLOGICAL` walks all history before the first commit of a page. Matching parts by UUID across a re-annotation
   is not done (the history of a part ends where its reference changed).
 
 ## Local copies and git

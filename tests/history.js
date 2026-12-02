@@ -85,6 +85,9 @@ const check = (cond, msg) => {
   const rn = [{ sha: "r2", parent: "r1", file: "new.kicad_sch", parentFile: "old.kicad_sch" }];
   await historyPage(rn, 0, R1, { read: async (c) => (rreads.push(`${c.sha}:${c.file ?? "-"}`), text.c3), diff: deps.diff });
   check(rreads.includes("r2:new.kicad_sch") && rreads.includes("r1:old.kicad_sch"), "the parent of a rename is read under the old name");
+  const pcs = [];
+  await historyPage([{ sha: "r2", parent: "p9", parentBlob: "b9", file: "n.kicad_sch", parentFile: "o.kicad_sch", parentRepoFile: "hw/o.kicad_sch" }], 0, R1, { read: async (c) => (pcs.push(c), text.c3), diff: deps.diff });
+  check(pcs.some((c) => c.sha === "p9" && c.blob === "b9" && c.repoFile === "hw/o.kicad_sch" && c.file === "o.kicad_sch"), "the parent carries its blob (read once) and its repository path");
   const del = await historyPage([{ sha: "d2" }, { sha: "c3" }], 0, R1, { read: async (c) => (c.sha === "d2" ? null : text.c3), diff: deps.diff });
   check(del.entries[0]?.changes[0].kind === "removed", "file deleted: the part is gone");
 }

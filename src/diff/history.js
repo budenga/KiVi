@@ -68,7 +68,7 @@ export async function historyPage(commits, from, subject, deps, { maxPairs = 10,
     const known = newer.parent !== undefined;
     let older = null;
     if (known) {
-      if (newer.parent) older = commits[i + 1]?.sha === newer.parent ? commits[i + 1] : { sha: newer.parent, ...(newer.parentFile && { file: newer.parentFile }) };
+      if (newer.parent) older = commits[i + 1]?.sha === newer.parent ? commits[i + 1] : { sha: newer.parent, ...(newer.parentFile && { file: newer.parentFile }), ...(newer.parentRepoFile && { repoFile: newer.parentRepoFile }), ...(newer.parentBlob && { blob: newer.parentBlob }) };
     } else {
       older = commits[i + 1] ?? null;
       if (!older && !exhausted) return { entries, next: i, examined, needMore: true, done: false, renamedAtEnd };
