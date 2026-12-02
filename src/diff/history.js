@@ -84,8 +84,3 @@ export async function historyPage(commits, from, subject, deps, { maxPairs = 10,
   }
   return { entries, next: i, examined, needMore: false, done: i >= commits.length && exhausted, renamedAtEnd };
 }
-
-/** Requests a page may use: one listing page, then up to `maxPairs` + 1 file reads (versions already read are free). */
-export function budget(maxPairs, listed, uncachedReads) {
-  return { listing: listed ? 0 : 1, reads: Math.min(uncachedReads, maxPairs + 1) };
-}

@@ -48,7 +48,7 @@ export function mountHistory(el, app, subject, file, renderOpts = {}) {
   const box = document.createElement("div");
   box.className = "part-history";
   el.appendChild(box);
-  const st = { commits: [], exhausted: false, next: 0, entries: [], used: 0, loading: false, started: false, error: null, empty: false, listed: 0, reads: 0, renamedAtEnd: false };
+  const st = { commits: [], exhausted: false, next: 0, entries: [], loading: false, started: false, error: null, empty: false, listed: 0, reads: 0, renamedAtEnd: false };
 
   const read = (c) => {
     const path = c.file ?? file; // another name than the subject's file once it was renamed
