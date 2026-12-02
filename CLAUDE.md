@@ -101,7 +101,7 @@ viewer has no hash, replaces "Sign in to …" notes, which can't work in a brows
 web one follows (tests/test_build_web.py checks it); a new top-level page or folder
 goes in both lists of build_web.py. CI job `web` builds and uploads it; job `pages`
 deploys only when the repository variable `KIVI_PAGES` is `true` (never enabled
-here; the user decides), and only on the default branch (never a tag or a manual run from another branch). The web pages are the desktop pages without `window.__TAURI__`
+here; the user decides), on main/master pushes and on manual runs; which branches may publish is the `github-pages` environment's rule (the owner sets it), never a tag. The web pages are the desktop pages without `window.__TAURI__`
 (`isDesktop` false), as the headless tests already ran them. In the web build `ui.js` reads only `schDark` from storage (the origin may be shared with other github.io pages), a failed open leaves a persistent message (`kivi:open-failed`, web.js), a viewer or diff page without `gh=`/`gl=` goes to start.html (`?desktop=1` for `folder=`/`local=` links), pull/merge request addresses typed on the landing page open the diff, and the desktop-app link follows `KIVI_UPDATE_REPO` at build time.
 
 ## Desktop parts
