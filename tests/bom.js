@@ -95,9 +95,22 @@ const kinds = (d) => d.changes.map((c) => `${c.kind}:${c.label}`).sort();
 
   // refs moved between groups: R2 changes value, so it leaves one line and joins/creates another
   d = diffBom(a, [a[0], part("R2", "4k7", "R_0603"), a[2]]);
-  check(kinds(d).join() === "added:R2,modified:R1", `ref moved to another line (${kinds(d)})`);
+  check(kinds(d).join() === "modified:R1,modified:R2" && d.changes.some((c) => c.fields.some((f) => f === "R2 value 10k → 4k7")), `a part whose value changed is modified, not added (${kinds(d)})`);
+
   const mod = d.changes.find((c) => c.kind === "modified");
   check(mod && mod.qtyBefore === 2 && mod.qtyAfter === 1 && mod.refsRemoved.join() === "R2", "the old line lost R2");
+
+  // One of two identical parts gets another MPN: the part stays (modified), nothing is added or removed
+  const mp = (ref, mpn) => part(ref, "10k", "R_0603", { fields: mpn ? { MPN: mpn } : {} });
+  d = diffBom([mp("R1", "AB1"), mp("R2", "AB1")], [mp("R1", "AB1"), mp("R2", "CD2")]);
+  check(d.changes.every((c) => c.kind === "modified") && d.changes.some((c) => c.fields.some((f) => /^R2 MPN AB1 → CD2/.test(f))), `partial MPN change is a field change (${d.changes.map((c) => c.kind + ":" + c.fields)})`);
+  // Two lines that differed by MPN both lose it: one line, no removals
+  d = diffBom([mp("R1", "AB1"), mp("R2", "CD2")], [mp("R1", null), mp("R2", null)]);
+  check(d.changes.length === 1 && d.changes[0].kind === "modified" && !d.changes.some((c) => c.kind === "removed"), `both MPNs dropped: one modified line (${d.changes.map((c) => c.kind + ":" + c.refs)})`);
+  // Unannotated and duplicate references are kept apart
+  const un = (ref, value, uuid) => ({ uuid, libId: "Device:R", properties: [{ name: "Reference", value: ref }, { name: "Value", value }, { name: "Footprint", value: "R_0603" }], instances: [{ path: "/p", reference: ref }], dnp: false, inBom: true });
+  const proj = { pages: [{ path: "/p", sch: { symbols: [un("R?", "10k", "a"), un("R?", "10k", "b"), un("R?", "1k", "c"), un("R5", "10k", "d"), un("R5", "4.7k", "e")], libSymbols: new Map() } }] };
+  check(allParts(proj).length === 5, `unannotated and duplicated references are not merged (${allParts(proj).length})`);
 
   // excluded from / added to BOM
   d = diffBom(a, [a[0], a[1]], { excludedB: new Set(["C1"]) });
