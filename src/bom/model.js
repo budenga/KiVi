@@ -60,14 +60,23 @@ export function fromSchematic(project) {
       let ref = inst?.reference || s.properties.find((p) => p.name === "Reference")?.value || "?";
       if (project.legacyInstances) ref = project.legacyInstances.get(`${page.legacyPath}/${s.uuid}`)?.reference ?? ref;
       if (!ref || ref.startsWith("#")) continue;
-      // An unannotated or reused reference: the part that is in the BOM wins over an excluded one.
-      if (parts.has(ref) && (parts.get(ref).inBom || !s.inBom)) continue;
+      const value = s.properties.find((p) => p.name === "Value")?.value ?? "";
+      const footprint = (s.properties.find((p) => p.name === "Footprint")?.value ?? "").replace(/^[^:]*:/, "");
+      // The units of one part share its reference (and value, footprint, library symbol): one entry. A
+      // reference that another, different part also carries (unannotated "R?", a copy that kept its
+      // number) is its own entry: merging them would silently drop parts from the BOM.
+      let key = ref;
+      const same = (q) => q.value === value && q.footprint === footprint && q.libId === s.libId;
+      if (ref.endsWith("?") || (parts.has(ref) && !same(parts.get(ref)))) key = `${ref}\u0000${s.uuid}`;
+      // The part that is in the BOM wins over an excluded one of the same reference.
+      if (parts.has(key) && (parts.get(key).inBom || !s.inBom)) continue;
       const fields = {};
       for (const p of s.properties) if (!["Reference", "Value", "Footprint", "Datasheet"].includes(p.name) && p.value && p.value !== "~") fields[p.name] = p.value;
-      parts.set(ref, {
+      parts.set(key, {
         ref,
-        value: s.properties.find((p) => p.name === "Value")?.value ?? "",
-        footprint: (s.properties.find((p) => p.name === "Footprint")?.value ?? "").replace(/^[^:]*:/, ""),
+        libId: s.libId,
+        value,
+        footprint,
         dnp: s.dnp,
         inBom: !!s.inBom,
         fields,

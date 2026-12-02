@@ -161,11 +161,14 @@ class DiffApp {
 
   async open(spec, initialFile = null, focus = null) {
     this.spec = spec;
-    this.cache.clear();
-    this.proCache = new Map(); // the sides may be other commits now
+    this.userPicked = false;
     try {
       this.busy(spec.local ? "Reading local changes…" : `Reading changes from ${forge(spec.forge).name}…`);
       const cmp = spec.local ? await this.localComparison(spec) : await forge(spec.forge).compare(spec, tokenFor(forge(spec.forge)));
+      // Only now: until the new comparison is in place, the work still running for the old one
+      // must find the old caches, not write its answers into the new ones.
+      this.cache.clear();
+      this.proCache = new Map(); // the sides may be other commits now
       this.cmp = cmp;
       $("#diff-bar").hidden = false;
       $("#diff-main").hidden = false;
@@ -222,17 +225,34 @@ class DiffApp {
     const projects = new Map(); // .kicad_pro path → true
     for (const fl of cmp.files.filter((x) => DIFFABLE.test(x.path) || DIFFABLE.test(x.previous ?? ""))) {
       const side = fl.status === "removed" ? "base" : "head";
-      const pro = await this.owningProject(side, side === "base" ? fl.previous : fl.path);
-      if (pro) projects.set(pro, true);
+      // Each side finds the project under its own path: a renamed or moved project has two.
+      const head = fl.status === "removed" ? null : await this.owningProject("head", fl.path);
+      const base = fl.status === "added" ? null : await this.owningProject("base", fl.previous ?? fl.path);
+      if (this.cmp !== cmp) return;
+      const key = head ?? base;
+      if (!key) continue;
+      const known = projects.get(key) ?? { pro: head ?? base, proBase: null };
+      if (head) known.pro = head;
+      if (base) known.proBase = base;
+      projects.set(key, known);
     }
     const added = [];
-    for (const pro of projects.keys()) {
+    for (const { pro, proBase } of projects.values()) {
+      if (this.cmp !== cmp) return;
       const name = pro.split("/").pop().replace(/\.kicad_pro$/i, "");
-      const fl = { path: `${dirname(pro) ? `${dirname(pro)}/` : ""}${name} — BOM`, previous: null, status: "modified", bom: { pro, name } };
+      const fl = { path: `${dirname(pro) ? `${dirname(pro)}/` : ""}${name} — BOM`, previous: null, status: "modified", bom: { pro, proBase: proBase ?? pro, name } };
       fl.previous = fl.path;
-      const res = await this.computeFile(fl).catch((e) => (console.warn(fl.path, e), null));
-      if (res?.diff.changes.length) added.push(fl);
-      else this.cache.delete(fl.path);
+      try {
+        const res = await this.computeFile(fl);
+        if (res.diff.changes.length) added.push(fl);
+        else this.cache.delete(fl.path);
+      } catch (e) {
+        if (this.cmp !== cmp) return; // the comparison changed meanwhile: not an error
+        // Never silent: "unchanged" and "couldn't be read" must not look alike.
+        console.warn(fl.path, e);
+        this.cache.delete(fl.path);
+        toast(`Couldn't compare the bill of materials of ${name}: ${e.message}`, true);
+      }
     }
     if (!added.length || this.cmp !== cmp) return;
     cmp.files.push(...added);
@@ -242,7 +262,7 @@ class DiffApp {
     this.renderFileBadges();
     // A link or a re-picked side that was on the BOM entry opens it now that it exists.
     const want = added.find((fl) => fl.path === this.wantBom);
-    if (want) this.showFile(want);
+    if (want && !this.userPicked) this.showFile(want); // not when the user already chose another file
     for (const fl of cmp.files) {
       const res = this.cache.get(fl.path);
       const cnt = $(`#cnt-${cmp.files.indexOf(fl)}`);
@@ -257,7 +277,8 @@ class DiffApp {
   async owningProject(side, path) {
     let dir = dirname(path);
     for (;;) {
-      const { pro } = await this.projectInfo(side, dir ? `${dir}/_` : "_");
+      const { pro, error } = await this.projectInfo(side, dir ? `${dir}/_` : "_");
+      if (error) throw error; // not "no project here": climbing on could attach the file to another project
       if (pro) return pro;
       if (!dir) return null;
       dir = dirname(dir);
@@ -272,7 +293,11 @@ class DiffApp {
     const src = ref.src ?? forge(this.spec.forge).source({ owner: ref.owner, repo: ref.repo, ref: ref.sha, sha: ref.sha, path: dir, token: tokenFor(forge(this.spec.forge)) });
     const entry = findProjects(await src.list()).find((e) => e.pro === pro);
     if (!entry) return { parts: [], excluded: new Set() };
-    const project = await loadProject(src, entry);
+    // The BOM needs the sheets, and the board only when there are none. A sheet that can't be read
+    // fails the comparison: its parts would otherwise read as added or removed.
+    const project = await loadProject(src, { ...entry, pcb: entry.sch ? null : entry.pcb });
+    const failed = project.errors.filter((e) => !(entry.pro && e.startsWith(`${entry.pro}:`)));
+    if (failed.length) throw new Error(`the ${side === "base" ? "old" : "new"} version couldn't be read (${failed[0]})`);
     const all = allParts(project);
     return { parts: all.filter((p) => p.inBom), excluded: new Set(all.filter((p) => !p.inBom).map((p) => p.ref)) };
   }
@@ -376,7 +401,7 @@ class DiffApp {
         return `<li><button data-file="${i}" title="${escapeHtml(fl.path)}"><span class="st st-${fl.status}">${icon[fl.status] ?? "~"}</span><span class="fname"><span class="dir">${escapeHtml(dir)}</span>${escapeHtml(name)}</span><span class="cnt" id="cnt-${i}"></span></button></li>`;
       })
       .join("");
-    for (const b of document.querySelectorAll("#file-list button")) b.addEventListener("click", () => this.showFile(this.cmp.files[Number(b.dataset.file)]));
+    for (const b of document.querySelectorAll("#file-list button")) b.addEventListener("click", () => ((this.userPicked = true), this.showFile(this.cmp.files[Number(b.dataset.file)])));
   }
 
   async loadVersion(side, path) {
@@ -406,7 +431,10 @@ class DiffApp {
           const pro = (await src.list()).find((p) => p.endsWith(".kicad_pro") && dirname(p) === dir) ?? null;
           if (!pro) return { pro, vars: {} };
           return { pro, vars: JSON.parse(await src.readText(pro)).text_variables ?? {} };
-        })().catch(() => ({ pro: null, vars: {} })),
+        })().catch((error) => {
+          this.proCache.delete(key); // a failed lookup is not an answer: asked again next time
+          return { pro: null, vars: {}, error };
+        }),
       );
     }
     return this.proCache.get(key);
@@ -417,7 +445,7 @@ class DiffApp {
     if (fl.bom) {
       const cmp = this.cmp;
       // No catch on the base: a base that can't be read must not read as "every part added".
-      const [a, b] = await Promise.all([this.bomSide("base", fl.bom.pro, cmp), this.bomSide("head", fl.bom.pro, cmp)]);
+      const [a, b] = await Promise.all([this.bomSide("base", fl.bom.proBase ?? fl.bom.pro, cmp), this.bomSide("head", fl.bom.pro, cmp)]);
       if (this.cmp !== cmp) throw new Error("comparison changed");
       const res = { kind: "bom", diff: diffBom(a.parts, b.parts, { excludedA: a.excluded, excludedB: b.excluded }), home: new BBox().add(0, 0).add(100, 100), pro: fl.bom.pro };
       res.diff.changes.sort((x, y) => refCompare(x.refs[0] ?? "", y.refs[0] ?? ""));
@@ -553,11 +581,12 @@ class DiffApp {
 
   /** Show a reference in the schematic or board changes of the same project (computing those files when needed). */
   async revealRef(ref) {
-    const dir = dirname(this.res.pro);
+    const pro = this.res.pro;
     try {
     for (const fl of this.cmp.files) {
-      const inProject = !dir || fl.path.startsWith(`${dir}/`);
-      if (fl.bom || !DIFFABLE.test(fl.path) || !inProject) continue;
+      if (fl.bom || !DIFFABLE.test(fl.path)) continue;
+      // Only this project's files (a root project's folder is the whole repository).
+      if ((await this.owningProject(fl.status === "removed" ? "base" : "head", fl.status === "removed" ? fl.previous : fl.path).catch(() => null)) !== pro) continue;
       const res = await this.computeFile(fl);
       // A multi-unit symbol is labelled U1A, U1B: the reference plus unit letters.
       const same = (l) => l === ref || (l.startsWith(ref) && /^[A-Z]{1,2}$/.test(l.slice(ref.length)));
@@ -768,7 +797,7 @@ class DiffApp {
 
   drawMarks() {
     const show = $("#show-marks").checked;
-    const ch = this.res?.diff.changes ?? [];
+    const ch = this.res?.kind === "bom" ? [] : this.res?.diff.changes ?? []; // a BOM change's before/after are lines, not boxes
     const marks = (side) => {
       if (!show) return "";
       let out = "";
