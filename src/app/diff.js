@@ -408,7 +408,7 @@ class DiffApp {
     let html = `<div class="chk-bar"><button class="btn" id="run-fab" ${st.ok ? "" : 'aria-disabled="true"'} title="${escapeHtml(st.title)}">${res.ran ? "Run again" : "Compare fab outputs"}</button><span class="muted">${escapeHtml(st.title)}</span></div>`;
     if (res.error) html += `<p class="chk-error">${escapeHtml(res.error)}</p>`;
     if (!res.ran && !res.error) html += `<p class="muted">Exports the Gerber layers, drill file and position file of both versions with KiCad and compares them: layers added or removed, drill hits per tool, components added, removed or moved (more than 0.01 mm, or rotated), and the board's size. Needs KiCad linked in Settings.</p>`;
-    if (res.ran) {
+    if (res.ran && !res.error) {
       html += ch.length
         ? `<table class="rules-table bom-diff"><thead><tr><th>What</th><th>Change</th></tr></thead>${ch.map((c, i) => `<tbody data-i="${i}"><tr><td><span class="st st-${c.kind}">${sign[c.kind]}</span> ${escapeHtml(c.label)}</td><td>${escapeHtml(c.detail)}</td></tr></tbody>`).join("")}</table>`
         : `<p class="muted">No change in the layers (their plotted artwork included), drill hits per tool, component positions or board size.</p>`;

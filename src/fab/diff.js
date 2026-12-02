@@ -101,13 +101,16 @@ export function layerName(path, prefix = "") {
  * @param {{name?: string, outline?: {w: number, h: number}|null}} [opts]  the project's name; the board's outline size (mm)
  */
 export function summariseOutputs(outputs, opts = {}) {
-  const gerbers = outputs.filter((o) => o.path.startsWith("gerbers/") && /\.(g[a-z0-9]{2}|gbr|gm\d+|gko|gto|gtp|gts|gbo|gbp|gbs|gtl|gbl)$/i.test(o.path));
+  // Every plot except the job file: Protel extensions include .g1…gN for the inner copper layers.
+  const gerbers = outputs.filter((o) => o.path.startsWith("gerbers/") && !/\.gbrjob$/i.test(o.path) && /\.(g[a-z0-9]{1,3}|gbr|gm\d+|gko)$/i.test(o.path));
   const layers = gerbers.map((o) => layerName(o.path, opts.name)).sort();
   // Per layer, a hash of the plot without its date: tells a layer whose artwork changed.
   const hashes = Object.fromEntries(gerbers.filter((o) => o.hash).map((o) => [layerName(o.path, opts.name), o.hash]));
   const drill = outputs.filter((o) => /\.drl$/i.test(o.path)).flatMap((o) => parseDrill(o.text));
   const pos = outputs.filter((o) => /positions?\.csv$/i.test(o.path)).flatMap((o) => parsePositions(o.text));
-  return { layers, hashes, drill, pos, outline: opts.outline ?? null };
+  // A drill file's hash catches what the per-tool counts can't: a hole moved, a slot lengthened.
+  const drillHash = outputs.filter((o) => /\.drl$/i.test(o.path) && o.hash).map((o) => o.hash).sort().join("+");
+  return { layers, hashes, drill, drillHash, pos, outline: opts.outline ?? null };
 }
 
 const mm = (v) => `${Math.round(v * 1000) / 1000} mm`;
@@ -142,8 +145,14 @@ export function diffFab(a, b) {
   }
   for (const [k, t] of da) if (!db.has(k)) add("removed", `Drill ${drillLabel(t)}`, `tool no longer used (was ${t.hits} hit${t.hits === 1 ? "" : "s"})`, [["hits", String(t.hits), "—"]]);
 
-  // Components in the position file.
-  const pa = new Map(A.pos.map((p) => [p.ref, p])), pb = new Map(B.pos.map((p) => [p.ref, p]));
+  if (A.drillHash && B.drillHash && A.drillHash !== B.drillHash && !changes.some((c) => c.label.startsWith("Drill "))) add("modified", "Drill file", "hole positions or slots changed");
+
+  // Components in the position file. A reference that appears twice (REF**, unannotated) is told apart by its order.
+  const keyed = (rows) => {
+    const seen = new Map();
+    return new Map(rows.map((p) => [`${p.ref}${seen.set(p.ref, (seen.get(p.ref) ?? 0) + 1).get(p.ref) > 1 ? `#${seen.get(p.ref)}` : ""}`, p]));
+  };
+  const pa = keyed(A.pos), pb = keyed(B.pos);
   for (const [ref, p] of pb) {
     const o = pa.get(ref);
     if (!o) {

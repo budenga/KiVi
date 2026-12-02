@@ -67,4 +67,15 @@ const files = await collectProjectFiles(src, "hw");
 check(files.map((f) => f.path).sort().join() === "a.kicad_pcb,a.kicad_pro,a.kicad_sch,fp-lib-table,sub/b.kicad_sch" && files[0].text.startsWith("T:hw/"), "project files, relative to the project folder, design files only");
 
 print(failures ? `${failures} failed` : "all passed");
+// Protel inner layers (.g1…) are layers; the job file is not. A drill file's hash catches a moved hole.
+{
+  const so = summariseOutputs([{ path: "gerbers/p-In1_Cu.g1", size: 1, text: null, hash: "aa" }, { path: "gerbers/p-F_Cu.gtl", size: 1, text: null, hash: "bb" }, { path: "gerbers/p-job.gbrjob", size: 1, text: null }, { path: "drill/p.drl", size: 1, text: "M48\n", hash: "d1" }], { name: "p" });
+  check(so.layers.join() === "F_Cu,In1_Cu", `inner layers count: ${so.layers}`);
+  const so2 = summariseOutputs([{ path: "drill/p.drl", size: 1, text: "M48\n", hash: "d2" }], { name: "p" });
+  const d = diffFab({ ...so, layers: [], hashes: {} }, { ...so2, layers: [], hashes: {} });
+  check(d.changes.length === 1 && d.changes[0].label === "Drill file", "a drill file that differs with the same tool counts is a change");
+  const pos = (x) => [{ ref: "TP1", value: "", package: "", x, y: 1, rot: 0, side: "top" }, { ref: "TP1", value: "", package: "", x: 5, y: 5, rot: 0, side: "top" }];
+  check(diffFab({ layers: [], drill: [], pos: pos(1), outline: null }, { layers: [], drill: [], pos: pos(9), outline: null }).changes.length === 1, "a duplicated reference still shows a move");
+}
+
 finish(failures);

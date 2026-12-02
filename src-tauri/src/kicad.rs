@@ -575,7 +575,8 @@ pub struct OutputFile {
 /// Lines of a plot that name the run, not the design.
 fn is_run_line(line: &[u8]) -> bool {
     let s = String::from_utf8_lossy(line);
-    s.contains("CreationDate") || s.contains("GenerationSoftware") || s.contains("Created by") || s.starts_with("; DRILL file") || s.contains("TF.ProjectId")
+    // Net, component and pin attributes (TO.N, TO.C, TO.P): renaming a net or re-annotating a part isn't new artwork.
+    s.contains("TO.N,") || s.contains("TO.C,") || s.contains("TO.P,") || s.contains("CreationDate") || s.contains("GenerationSoftware") || s.contains("Created by") || s.starts_with("; DRILL file") || s.contains("TF.ProjectId")
 }
 
 fn content_hash(data: &[u8]) -> String {
@@ -613,8 +614,9 @@ fn has_files(dir: &Path) -> bool {
 
 /// Gerbers (the board's stored plot settings, else outer and inner copper, paste, silk, mask and the outline)
 /// and the Excellon drill file (with its map when `map`) and the position file, into `out/…` of the scratch folder.
-fn fab_core(cli: &Path, work: &Scratch, pcb: &str, map: bool) -> Result<(), String> {
+fn fab_core(cli: &Path, work: &Scratch, pcb: &str, map: bool) -> Result<Vec<String>, String> {
     let dir = work.dir();
+    let mut notes = Vec::new();
     for d in ["out/gerbers", "out/drill", "out/assembly"] {
         std::fs::create_dir_all(dir.join(d)).map_err(|e| e.to_string())?;
     }
@@ -628,6 +630,17 @@ fn fab_core(cli: &Path, work: &Scratch, pcb: &str, map: bool) -> Result<(), Stri
         let list = layers.join(",");
         run_cli(cli, &["pcb", "export", "gerbers", "--layers", &list, "-o", "out/gerbers/", pcb], dir, CLI_TIMEOUT)?;
     }
+    // Plot settings that list only some layers are the board's own choice, but a package without the board outline
+    // can't be made into a board: the outline is added, and what else is missing is said.
+    let names: Vec<String> = walk_files(&dir.join("out/gerbers")).into_iter().map(|(n, _)| n.to_ascii_lowercase()).collect();
+    if !names.iter().any(|n| n.contains("edge_cuts") || n.ends_with(".gm1") || n.ends_with(".gko")) {
+        if run_cli(cli, &["pcb", "export", "gerbers", "--layers", "Edge.Cuts", "-o", "out/gerbers/", pcb], dir, CLI_TIMEOUT).is_ok() {
+            notes.push("The board's plot settings leave out the board outline (Edge.Cuts): it was added".into());
+        }
+    }
+    if !names.iter().any(|n| n.contains("mask") || n.ends_with(".gts") || n.ends_with(".gbs")) {
+        notes.push("The board's plot settings have no solder mask layers: the package has none (set them in KiCad's Plot dialog)".into());
+    }
     let mut drill = vec!["pcb", "export", "drill", "--format", "excellon", "-o", "out/drill/"];
     if map {
         drill.extend(["--generate-map", "--map-format", "pdf"]);
@@ -635,7 +648,18 @@ fn fab_core(cli: &Path, work: &Scratch, pcb: &str, map: bool) -> Result<(), Stri
     drill.push(pcb);
     run_cli(cli, &drill, dir, CLI_TIMEOUT)?;
     run_cli(cli, &["pcb", "export", "pos", "--format", "csv", "--units", "mm", "--side", "both", "-o", "out/assembly/positions.csv", pcb], dir, CLI_TIMEOUT)?;
-    Ok(())
+    Ok(notes)
+}
+
+/// kicad-cli exits 0 when a 3D model file isn't there and leaves the part out of the STEP: say so.
+/// (Only the project's design files are sent, so models under the project folder aren't available.)
+fn missing_models(log: &str) -> Option<String> {
+    let missing: Vec<&str> = log.lines().filter(|l| l.contains("Could not add 3D model")).collect();
+    if missing.is_empty() {
+        return None;
+    }
+    let first = missing[0].split("File not found:").nth(1).unwrap_or("").trim();
+    Some(format!("STEP model: {} 3D model file{} not found and left out{}", missing.len(), if missing.len() == 1 { " was" } else { "s were" }, if first.is_empty() { String::new() } else { format!(" (for example {first})") }))
 }
 
 /// Every file under `root`, as ("a/b.ext", path), sorted.
@@ -725,7 +749,7 @@ fn check_export_args(files: &[ProjectFile], pcb: &str, sch: &Option<String>) -> 
         return Err(format!("{pcb}: not a .kicad_pcb file of this project"));
     }
     // The package is made in `out/` of the scratch folder: a project file there would end up in it.
-    if files.iter().any(|f| f.path.starts_with("out/")) {
+    if files.iter().any(|f| f.path.to_ascii_lowercase().starts_with("out/")) {
         return Err("A project file under out/ would be mixed into the package: rename that folder".into());
     }
     let sch_rel = match sch {
@@ -757,7 +781,7 @@ fn export_to(program: &str, files: &[ProjectFile], pcb: &str, sch: Option<&str>,
     let cli = cli_of(program)?;
     let work = Scratch::with_files(files)?;
     let mut warnings = Vec::new();
-    fab_core(&cli, &work, &pcb_rel.to_string_lossy(), true)?;
+    warnings.extend(fab_core(&cli, &work, &pcb_rel.to_string_lossy(), true)?);
     let dir = work.dir();
     if let Some(csv) = bom_csv {
         std::fs::write(dir.join("out/assembly/bom.csv"), csv).map_err(|e| e.to_string())?;
@@ -774,6 +798,8 @@ fn export_to(program: &str, files: &[ProjectFile], pcb: &str, sch: Option<&str>,
         let target = format!("out/3d/{name}.step");
         if let Err(e) = run_cli(&cli, &["pcb", "export", "step", "--force", "--subst-models", "-o", &target, &pcb_rel.to_string_lossy()], dir, STEP_TIMEOUT) {
             warnings.push(format!("STEP model: {e}"));
+        } else if let Some(w) = missing_models(&std::fs::read_to_string(dir.join(".kicad-cli.log")).unwrap_or_default()) {
+            warnings.push(w);
         }
     }
     let entries = walk_files(&dir.join("out"));
@@ -1027,6 +1053,11 @@ mod tests {
         let c = b"%TF.GenerationSoftware,KiCad,Pcbnew,10.0.1*%\n%TF.CreationDate,2026-12-02T08:13:35+00:00*%\nG04 Created by KiCad (PCBNEW 10.0.1) date 2026-12-02 08:13:35*\nX2Y1D02*\n";
         assert_eq!(content_hash(a), content_hash(b));
         assert_ne!(content_hash(a), content_hash(c));
+        let n1 = b"G04 #@! TO.N,/LC*\nX1Y1D02*\n%TO.C,R1,1*%\n";
+        let n2 = b"G04 #@! TO.N,/LC_RENAMED*\nX1Y1D02*\n%TO.C,R9,1*%\n";
+        assert_eq!(content_hash(n1), content_hash(n2), "net and part names aren't artwork");
+        assert_eq!(missing_models("x\nCould not add 3D model for J7. File not found: ${KIPRJMOD}/a.STEP\ny").unwrap().contains("1 3D model file was not found"), true);
+        assert!(missing_models("all fine").is_none());
         assert_eq!(content_hash(b"; DRILL file KiCad 10.0.1 date 2026-12-02T08:13:32\nT1C0.3\n"), content_hash(b"; DRILL file KiCad 10.0.9 date 2030-01-01T00:00:00\nT1C0.3\n"));
     }
 
@@ -1295,7 +1326,9 @@ mod tests {
             assert!(names.contains(&want), "{want} in {names:?}");
         }
         assert!(names.iter().any(|n| n.starts_with("gerbers/") && n.ends_with(".gtl")));
-        assert!(sum.warnings.is_empty(), "{:?}", sum.warnings);
+        // pic_programmer's own plot settings have only copper and a courtyard: the outline is added, the mask is reported missing.
+        assert!(sum.warnings.iter().any(|w| w.contains("Edge.Cuts")) && sum.warnings.iter().any(|w| w.contains("solder mask")), "{:?}", sum.warnings);
+        assert!(sum.files.iter().any(|f| f.path.to_ascii_lowercase().contains("edge_cuts")), "{:?}", sum.files.iter().map(|f| &f.path).collect::<Vec<_>>());
         if let Ok(out) = Command::new("unzip").arg("-t").arg(&dest).output() {
             assert!(out.status.success());
         }

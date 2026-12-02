@@ -52,11 +52,16 @@ jobs:
             # Two projects with the same name in different folders must not share a folder or a zip:
             # the folder path (slashes as underscores) is part of the name when needed.
             slug="$name"; [ "$dir" = "." ] || slug="$(echo "${dir#./}" | tr '/ ' '__')__$name"
-            out="build/$slug"; mkdir -p "$out/gerbers" "$out/drill" "$out/assembly" "$out/documentation"
+            out="build/$slug"
+            if [ -e "$out" ]; then echo "::error::$pro and another project both map to $out: rename one folder"; exit 1; fi
+            mkdir -p "$out/gerbers" "$out/drill" "$out/assembly" "$out/documentation"
             kicad-cli pcb export gerbers --board-plot-params -o "$out/gerbers/" "$pcb" \
               || kicad-cli pcb export gerbers --layers "$EXTRA_LAYERS" -o "$out/gerbers/" "$pcb"
             # A board that never stored plot settings plots nothing with --board-plot-params.
             [ -n "$(ls -A "$out/gerbers")" ] || kicad-cli pcb export gerbers --layers "$EXTRA_LAYERS" -o "$out/gerbers/" "$pcb"
+            # Plot settings that list only some layers are the board's own choice, but a package without the outline is no use to a fab.
+            ls "$out/gerbers" | grep -qiE 'edge_cuts|\.gm1$|\.gko$' || kicad-cli pcb export gerbers --layers Edge.Cuts -o "$out/gerbers/" "$pcb"
+            ls "$out/gerbers" | grep -qiE 'mask|\.gts$|\.gbs$' || echo "::warning::$pro: the plot settings have no solder mask layers"
             kicad-cli pcb export drill --format excellon --generate-map --map-format pdf -o "$out/drill/" "$pcb"
             kicad-cli pcb export pos --format csv --units mm --side both -o "$out/assembly/positions.csv" "$pcb"
             if [ -f "$sch" ]; then kicad-cli sch export pdf -o "$out/documentation/schematic.pdf" "$sch"
