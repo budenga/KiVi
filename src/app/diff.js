@@ -247,12 +247,18 @@ class DiffApp {
     }
   }
 
+  /** A side's file source (a local copy's own, else the forge's at that commit), limited to `dir`. */
+  checkSource(ref, dir) {
+    const fg = forge(this.spec.forge);
+    return ref.src ?? fg.source({ owner: ref.owner, repo: ref.repo, ref: ref.sha, sha: ref.sha, path: dir, token: tokenFor(fg) });
+  }
+
   /** A project's KiCad files on one side, paths relative to its folder: {files, entry}. */
   async checkFiles(side, pro, cmp = this.cmp) {
     const ref = cmp[side];
     if (!ref.sha && !ref.src) return { files: [], entry: null };
     const dir = dirname(pro);
-    const src = ref.src ?? forge(this.spec.forge).source({ owner: ref.owner, repo: ref.repo, ref: ref.sha, sha: ref.sha, path: dir, token: tokenFor(forge(this.spec.forge)) });
+    const src = this.checkSource(ref, dir);
     const list = await src.list();
     const LIBS = /\.kicad_(sym|mod|wks)$/i; // the project's own libraries and drawing sheet: without them ERC/DRC report missing libraries
     const inDir = (p) => (dir ? p.startsWith(`${dir}/`) : true);
@@ -311,7 +317,7 @@ class DiffApp {
     }
     // Which schematic file shows which sheet (ERC reports sheet paths such as /power/).
     if (out.erc && headEntry.sch) {
-      const src = cmp.head.src ?? forge(this.spec.forge).source({ owner: cmp.head.owner, repo: cmp.head.repo, ref: cmp.head.sha, sha: cmp.head.sha, path: dir, token: tokenFor(forge(this.spec.forge)) });
+      const src = this.checkSource(cmp.head, dir);
       const project = await loadProject(src, { ...headEntry, pcb: null });
       for (const page of project.pages) if (!out.sheetFiles.has(page.sheetPath)) out.sheetFiles.set(page.sheetPath, page.file);
     }
@@ -328,7 +334,7 @@ class DiffApp {
       `<tr data-v="${list}:${i}"><td>${sev(v)}</td><td>${escapeHtml(v.type.replaceAll("_", " "))}</td><td>${escapeHtml(v.description)}${v.items.length ? `<div class="muted mono" style="font-size:12px">${v.items.map((it) => escapeHtml(it.description)).join(" · ")}</div>` : ""}</td></tr>`;
     const table = (title, vs, list) =>
       vs.length ? `<h3 class="chk-title">${title} <span class="muted">${vs.length}</span></h3><table class="rules-table chk-table"><tbody>${vs.map((v, i) => row(v, i, list)).join("")}</tbody></table>` : "";
-    let html = `<div class="chk-bar"><button class="btn" id="run-checks" ${st.ok ? "" : 'aria-disabled="true"'} title="${escapeHtml(st.title)}">${res.results ? "Run again" : "Run ERC/DRC"}</button><span class="muted">${escapeHtml(st.ok ? st.title : st.title)}</span></div>`;
+    let html = `<div class="chk-bar"><button class="btn" id="run-checks" ${st.ok ? "" : 'aria-disabled="true"'} title="${escapeHtml(st.title)}">${res.results ? "Run again" : "Run ERC/DRC"}</button><span class="muted">${escapeHtml(st.title)}</span></div>`;
     if (res.results?.note) html += `<p class="muted">${escapeHtml(res.results.note)}</p>`;
     if (res.error) html += `<p class="chk-error">${escapeHtml(res.error)}</p>`;
     if (!res.results && !res.error) html += `<p class="muted">Runs KiCad's electrical (ERC) and design (DRC) rules checks on both versions and lists the violations the new version adds, and those it fixes. Needs KiCad linked in Settings.</p>`;
@@ -545,7 +551,7 @@ class DiffApp {
       this.proCache.set(
         key,
         (async () => {
-          const src = ref.src ?? forge(this.spec.forge).source({ owner: ref.owner, repo: ref.repo, ref: ref.sha, sha: ref.sha, path: dir, token: tokenFor(forge(this.spec.forge)) });
+          const src = this.checkSource(ref, dir);
           const pro = (await src.list()).find((p) => p.endsWith(".kicad_pro") && dirname(p) === dir) ?? null;
           if (!pro) return { pro, vars: {} };
           return { pro, vars: JSON.parse(await src.readText(pro)).text_variables ?? {} };
