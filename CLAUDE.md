@@ -572,6 +572,12 @@ README doesn't: conventions, environment and pitfalls.
   `drill/`, `assembly/positions.csv` + `bom.csv`, `documentation/schematic.pdf`, `3d/`.
 - `kicad_fab_outputs(files, pcb)` (both use the linked program, as `kicad_check`) gives the diff the same outputs, each with `hash` (CRC-32 of the file without its date and version lines, so a Gerber layer whose artwork changed reads "modified") (no map, no
   PDF): path, size and, for `.drl`/`.csv`, the text.
+- `fab_core` returns notes (also in `ExportSummary.warnings`): stored plot settings without
+  Edge.Cuts get it added (the same in kivi-release.yml), no solder mask is reported; a STEP run
+  whose log says "Could not add 3D model" (project-local models aren't sent) warns; the
+  content hash also ignores net/component attribute lines (`TO.N/C/P`), so renamed nets aren't
+  "changed artwork"; Gerber layers are every file under `gerbers/` except `.gbrjob` (`.g1…` too);
+  a drill file's hash is compared when its per-tool counts are equal.
 - `src/fab/diff.js` (DOM-free): `parseDrill` (hits per size and plating, slots count one),
   `parsePositions`, `summariseOutputs`, `diffFab` (layers by name without the board's
   name, drill tools, components moved > 0.01 mm or rotated, side changes, outline size
