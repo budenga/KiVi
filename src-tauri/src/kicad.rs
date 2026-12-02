@@ -354,27 +354,106 @@ impl Scratch {
         std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
         b.create(&dir).map_err(|e| format!("Couldn't make a temporary folder: {e}"))?;
         let scratch = Scratch(dir); // removed on any error below
-        if files.len() > MAX_FILES || files.iter().map(|f| f.text.len()).sum::<usize>() > MAX_TOTAL || files.iter().any(|f| f.text.len() > MAX_FILE) {
-            return Err("The project is too large to check".into());
+        write_files(&scratch.0, files, true)?;
+        Ok(scratch)
+    }
+}
+
+/// Write a project's `files` below `dir` (which exists), refusing unsafe or non-design paths,
+/// too much data, and with `refuse_external` set, references that lead out of the project.
+fn write_files(dir: &Path, files: &[ProjectFile], refuse_external: bool) -> Result<(), String> {
+    if files.len() > MAX_FILES || files.iter().map(|f| f.text.len()).sum::<usize>() > MAX_TOTAL || files.iter().any(|f| f.text.len() > MAX_FILE) {
+        return Err("The project is too large".into());
+    }
+    let mut seen = std::collections::HashSet::new();
+    for f in files {
+        let rel = safe_rel(&f.path)?;
+        // Case-insensitive file systems would let two paths overwrite each other.
+        if !seen.insert(f.path.to_lowercase()) {
+            return Err(format!("{}: listed twice (names differ only in case)", f.path));
         }
-        let mut seen = std::collections::HashSet::new();
-        for f in files {
-            let rel = safe_rel(&f.path)?;
-            // Case-insensitive file systems would let two paths overwrite each other.
-            if !seen.insert(f.path.to_lowercase()) {
-                return Err(format!("{}: listed twice (names differ only in case)", f.path));
-            }
+        if refuse_external {
             if let Some(value) = external_reference(&f.path, &f.text) {
                 return Err(format!("{}: refers to a file outside the project ({value}); only a project's own files are run through kicad-cli", f.path));
             }
-            let full = scratch.0.join(&rel);
-            if let Some(parent) = full.parent() {
-                std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-            }
-            std::fs::write(&full, &f.text).map_err(|e| format!("{}: {e}", f.path))?;
         }
-        Ok(scratch)
+        let full = dir.join(&rel);
+        if let Some(parent) = full.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        std::fs::write(&full, &f.text).map_err(|e| format!("{}: {e}", f.path))?;
     }
+    Ok(())
+}
+
+/// A folder name for a copy, from the page's label: letters, digits, `.`, `_` and `-` only,
+/// not starting with `.` or `-`, at most 100 characters.
+fn copy_folder_name(label: &str) -> Result<String, String> {
+    let name: String = label.chars().map(|c| if c.is_ascii_alphanumeric() || "._-".contains(c) { c } else { '_' }).take(100).collect();
+    let name = name.trim_start_matches(['.', '-', '_']).to_string();
+    if name.is_empty() {
+        return Err("No name for the copy".into());
+    }
+    Ok(name)
+}
+
+/// Where a copy is: `<copies>/<label>`. A copy that is already there is used as it is (it may
+/// hold the user's edits from an earlier open); otherwise the files are written to a fresh
+/// folder next to it and moved into place, so a half-written copy is never opened.
+/// Returns the copy's folder and whether it was already there.
+fn place_copy(copies: &Path, label: &str, files: &[ProjectFile], project: &str) -> Result<(PathBuf, bool), String> {
+    let rel = safe_rel(project)?;
+    if !rel.extension().is_some_and(|x| x.eq_ignore_ascii_case("kicad_pro")) {
+        return Err(format!("{project}: not a KiCad project file"));
+    }
+    if !files.iter().any(|f| f.path == project) {
+        return Err(format!("{project}: not among the project's files"));
+    }
+    let dest = copies.join(copy_folder_name(label)?);
+    if dest.join(&rel).is_file() {
+        return Ok((dest, true));
+    }
+    std::fs::create_dir_all(copies).map_err(|e| format!("Couldn't make the copies folder: {e}"))?;
+    let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    let part = copies.join(format!(".part-{}-{nonce}", std::process::id()));
+    std::fs::create_dir(&part).map_err(|e| format!("Couldn't make a folder for the copy: {e}"))?;
+    let written = write_files(&part, files, false).and_then(|_| {
+        if dest.exists() {
+            std::fs::remove_dir_all(&dest).map_err(|e| format!("Couldn't replace an incomplete copy: {e}"))?;
+        }
+        std::fs::rename(&part, &dest).map_err(|e| format!("Couldn't move the copy into place: {e}"))
+    });
+    if let Err(e) = written {
+        let _ = std::fs::remove_dir_all(&part);
+        return Err(e);
+    }
+    Ok((dest, false))
+}
+
+/// What `kicad_open_copy` did, for the page's message.
+#[derive(Serialize, Debug)]
+pub struct OpenedCopy {
+    folder: String,
+    reused: bool,
+}
+
+/// Open a copy of a project that isn't on this computer (a GitHub/GitLab project, or an
+/// earlier commit of a local one) in the linked KiCad: the page hands over its design
+/// files, which are written to the app's cache under `label` (the forge, repository,
+/// commit and project), then opened like a local project. KiCad saves into that copy only.
+#[tauri::command]
+pub async fn kicad_open_copy(app: tauri::AppHandle, files: Vec<ProjectFile>, project: String, label: String) -> Result<OpenedCopy, String> {
+    use tauri::Manager;
+    let program = linked_program(&app)?;
+    let copies = app.path().app_cache_dir().map_err(|e| e.to_string())?.join("kicad-copies");
+    tauri::async_runtime::spawn_blocking(move || {
+        let (dir, reused) = place_copy(&copies, &label, &files, &project)?;
+        let pro = dir.join(safe_rel(&project)?);
+        open_with(&program, pro.to_string_lossy().into_owned())?;
+        Ok(OpenedCopy { folder: dir.to_string_lossy().into_owned(), reused })
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// A file reference inside a design file that leads out of the project: a sheet file or 3D model or library
@@ -1156,6 +1235,42 @@ mod tests {
         assert!(Scratch::with_files(&dup).unwrap_err().contains("listed twice"));
         let many: Vec<ProjectFile> = (0..MAX_FILES + 1).map(|i| ProjectFile { path: format!("f{i}.kicad_sch"), text: String::new() }).collect();
         assert!(Scratch::with_files(&many).unwrap_err().contains("too large"));
+    }
+
+    #[test]
+    fn a_copy_is_written_once_and_then_reused() {
+        let copies = std::env::temp_dir().join(format!("kivi-copies-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&copies);
+        let pf = |p: &str, t: &str| ProjectFile { path: p.into(), text: t.into() };
+        let files = vec![pf("a.kicad_pro", "{}"), pf("a.kicad_sch", "(kicad_sch)"), pf("lib/x.pretty/r.kicad_mod", "(footprint)"), pf("sub/b.kicad_sch", "(sheet \"${HOME}/x\")")];
+        // External references are allowed here (the user opens it in their own KiCad).
+        let (dir, reused) = place_copy(&copies, "github/o/r@abc1234 a", &files, "a.kicad_pro").unwrap();
+        assert!(!reused);
+        assert_eq!(dir.file_name().unwrap(), "github_o_r_abc1234_a");
+        assert_eq!(std::fs::read_to_string(dir.join("lib/x.pretty/r.kicad_mod")).unwrap(), "(footprint)");
+        // Edits made in KiCad survive a second open of the same copy.
+        std::fs::write(dir.join("a.kicad_sch"), "(kicad_sch edited)").unwrap();
+        let (again, reused) = place_copy(&copies, "github/o/r@abc1234 a", &files, "a.kicad_pro").unwrap();
+        assert!(reused);
+        assert_eq!(again, dir);
+        assert_eq!(std::fs::read_to_string(dir.join("a.kicad_sch")).unwrap(), "(kicad_sch edited)");
+        // No half-written folders are left behind.
+        assert!(std::fs::read_dir(&copies).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().starts_with(".part-")));
+        let _ = std::fs::remove_dir_all(&copies);
+    }
+
+    #[test]
+    fn a_copy_refuses_bad_input() {
+        let copies = std::env::temp_dir().join(format!("kivi-copies-bad-{}", std::process::id()));
+        let pf = |p: &str| ProjectFile { path: p.into(), text: String::new() };
+        assert!(place_copy(&copies, "x", &[pf("a.kicad_pro"), pf("../b.kicad_sch")], "a.kicad_pro").is_err());
+        assert!(place_copy(&copies, "x", &[pf("a.kicad_pro"), pf("run.sh")], "a.kicad_pro").is_err());
+        assert!(place_copy(&copies, "x", &[pf("a.kicad_sch")], "a.kicad_sch").is_err());
+        assert!(place_copy(&copies, "x", &[pf("a.kicad_pro")], "b.kicad_pro").is_err());
+        assert!(place_copy(&copies, "../..", &[pf("a.kicad_pro")], "a.kicad_pro").is_err());
+        // A failed write leaves nothing behind.
+        assert!(std::fs::read_dir(&copies).map(|d| d.count()).unwrap_or(0) == 0);
+        let _ = std::fs::remove_dir_all(&copies);
     }
 
     #[cfg(unix)]

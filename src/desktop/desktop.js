@@ -1,13 +1,14 @@
 // Desktop additions to the viewer (index.html) and diff (diff.html) pages.
 // Loaded after the page's own module; does nothing outside the Tauri app.
 
-import { ensureFreshTokens, GitRevSource, isDesktop, invoke, kicadAction, listen, ModelDirSource, onDrop, openFolder, openInKicad, projectPath, routeExternalLinks, TauriSource } from "./tauri.js";
+import { ensureFreshTokens, GitRevSource, isDesktop, invoke, kicadAction, linkedKicad, listen, ModelDirSource, onDrop, openFolder, openInKicad, projectPath, routeExternalLinks, TauriSource } from "./tauri.js";
 import { $, toast } from "../app/ui.js";
 import { initHeader } from "./account.js";
 import { localGitApi, mountGitMenu } from "./git.js";
 import { checksApi } from "./checks.js";
 import { exportFabPackage, fabAction } from "./fab.js";
 import { sourcingApi } from "./sourcing.js";
+import { canOpenCopy, copyOrigin, openCopyInKicad } from "./open-copy.js";
 
 // ui.js waits for the credential store before the page modules run, so this module can run before main.js / diff.js
 // have created their page object: wait for it (they announce it with "kivi:page").
@@ -74,14 +75,21 @@ function setUpViewer() {
     const e = app.entry;
     return app.source instanceof TauriSource && e ? projectPath(app.source.path, e.pro ?? e.pcb ?? e.sch) : null;
   };
+  // A GitHub/GitLab project or an earlier commit has no working files: a copy of it is opened instead.
+  const asCopy = () => !projectFile() && canOpenCopy(app.source) && !!app.entry?.pro;
   function updateKicadButton() {
-    const { ok, title } = kicadAction(projectFile(), app.source instanceof GitRevSource ? "Showing an earlier commit: go back to the working files (History) to open it in KiCad" : undefined);
+    let { ok, title } = kicadAction(projectFile());
+    if (asCopy()) {
+      ({ ok, title } = kicadAction(app.entry.pro));
+      if (ok) title = `Open a copy of ${copyOrigin(app.source)} in KiCad ${linkedKicad().version}: what you save stays in that copy on this computer`;
+    }
     kicadButton.setAttribute("aria-disabled", String(!ok));
     kicadButton.title = title;
   }
   kicadButton.addEventListener("click", () => {
     if (kicadButton.getAttribute("aria-disabled") === "true") return toast(kicadButton.title, true);
-    openInKicad(projectFile()).catch((e) => toast(e.message ?? String(e), true));
+    const opened = asCopy() ? openCopyInKicad(app) : openInKicad(projectFile());
+    opened.catch((e) => toast(e.message ?? String(e), true));
   });
   window.addEventListener("kivi:settings", updateKicadButton);
   updateKicadButton();
