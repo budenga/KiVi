@@ -97,17 +97,17 @@ export function layerName(path, prefix = "") {
 
 /**
  * Digest of kicad_fab_outputs for the comparison.
- * @param {{path: string, size: number, text: string|null}[]} outputs
+ * @param {{path: string, size: number, text: string|null, hash?: string}[]} outputs
  * @param {{name?: string, outline?: {w: number, h: number}|null}} [opts]  the project's name; the board's outline size (mm)
  */
 export function summariseOutputs(outputs, opts = {}) {
-  const layers = outputs
-    .filter((o) => o.path.startsWith("gerbers/") && /\.(g[a-z0-9]{2}|gbr|gm\d+|gko|gto|gtp|gts|gbo|gbp|gbs|gtl|gbl)$/i.test(o.path))
-    .map((o) => layerName(o.path, opts.name))
-    .sort();
+  const gerbers = outputs.filter((o) => o.path.startsWith("gerbers/") && /\.(g[a-z0-9]{2}|gbr|gm\d+|gko|gto|gtp|gts|gbo|gbp|gbs|gtl|gbl)$/i.test(o.path));
+  const layers = gerbers.map((o) => layerName(o.path, opts.name)).sort();
+  // Per layer, a hash of the plot without its date: tells a layer whose artwork changed.
+  const hashes = Object.fromEntries(gerbers.filter((o) => o.hash).map((o) => [layerName(o.path, opts.name), o.hash]));
   const drill = outputs.filter((o) => /\.drl$/i.test(o.path)).flatMap((o) => parseDrill(o.text));
   const pos = outputs.filter((o) => /positions?\.csv$/i.test(o.path)).flatMap((o) => parsePositions(o.text));
-  return { layers, drill, pos, outline: opts.outline ?? null };
+  return { layers, hashes, drill, pos, outline: opts.outline ?? null };
 }
 
 const mm = (v) => `${Math.round(v * 1000) / 1000} mm`;
@@ -129,6 +129,8 @@ export function diffFab(a, b) {
   const la = new Set(A.layers), lb = new Set(B.layers);
   for (const l of B.layers) if (!la.has(l)) add("added", `Layer ${l}`, "Gerber layer added");
   for (const l of A.layers) if (!lb.has(l)) add("removed", `Layer ${l}`, "Gerber layer removed");
+  // A layer in both whose plot differs (a track, a pad or a zone moved): the artwork the fab gets changed.
+  for (const l of B.layers) if (la.has(l) && A.hashes?.[l] && B.hashes?.[l] && A.hashes[l] !== B.hashes[l]) add("modified", `Layer ${l}`, "Gerber artwork changed");
 
   // Drill hits per tool.
   const key = (t) => `${t.diameter}|${t.plated}`;

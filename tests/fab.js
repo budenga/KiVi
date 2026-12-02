@@ -42,6 +42,12 @@ check(d.changes.every((c) => c.type === "fab") && d.summary.added + d.summary.mo
 const mk = (o = {}) => ({ layers: ["F_Cu", "B_Cu"], drill: [], pos: [{ ref: "R1", value: "1k", package: "R_0603", x: 10, y: 10, rot: 0, side: "top" }, { ref: "R2", value: "1k", package: "R_0603", x: 20, y: 10, rot: 90, side: "top" }], outline: { w: 50, h: 40 }, ...o });
 d = diffFab(mk(), mk({ layers: ["F_Cu", "In1_Cu", "B_Cu"], outline: { w: 50, h: 45 } }));
 check(d.changes.length === 2 && d.changes.some((c) => c.label === "Layer In1_Cu" && c.kind === "added") && d.changes.some((c) => c.label === "Board outline" && /50 mm × 40 mm → 50 mm × 45 mm/.test(c.detail)), "layer added and outline resized");
+d = diffFab(mk({ hashes: { F_Cu: "aa", B_Cu: "bb" } }), mk({ hashes: { F_Cu: "aa", B_Cu: "cc" } }));
+check(d.changes.length === 1 && d.changes[0].label === "Layer B_Cu" && d.changes[0].kind === "modified", "a layer whose plot hash differs is modified");
+d = diffFab(mk({ hashes: { F_Cu: "aa" } }), mk());
+check(d.changes.length === 0, "no hash on a side: no claim");
+const so = summariseOutputs([{ path: "gerbers/p-F_Cu.gbr", size: 1, text: null, hash: "01ab" }, { path: "gerbers/p-B_Cu.gbr", size: 1, text: null }], { name: "p" });
+check(so.hashes.F_Cu === "01ab" && !("B_Cu" in so.hashes), "summary keeps the hashes it was given");
 d = diffFab(mk(), mk({ layers: ["F_Cu"] }));
 check(d.changes.length === 1 && d.changes[0].kind === "removed", "layer removed");
 d = diffFab(mk(), mk({ pos: [{ ref: "R1", value: "1k", package: "R_0603", x: 10.005, y: 10, rot: 0.005, side: "top" }, { ref: "R3", value: "2k", package: "R_0603", x: 1, y: 1, rot: 0, side: "bottom" }] }));

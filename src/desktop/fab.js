@@ -39,7 +39,7 @@ export async function exportFabPackage(app, { step = false } = {}) {
   const parts = app.project ? projectParts(app.project) : [];
   const extra = extraColumns(parts);
   const csv = parts.length ? bomCsv(groupParts(parts, extra).sort((a, b) => a.refs[0].localeCompare(b.refs[0], undefined, { numeric: true })), extra) : null;
-  const summary = await invoke("kicad_export", { program: k.program, files, pcb: rel(entry.pcb), sch: entry.sch ? rel(entry.sch) : null, bomCsv: csv, step, defaultName });
+  const summary = await invoke("kicad_export", { files, pcb: rel(entry.pcb), sch: entry.sch ? rel(entry.sch) : null, bomCsv: csv, step, defaultName });
   // Rust asks where to save (a page can't choose the path): null = the user cancelled.
   if (!summary) return toast("Cancelled");
   const warn = summary.warnings.length ? ` (${summary.warnings.join("; ")})` : "";
