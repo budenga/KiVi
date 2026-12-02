@@ -202,6 +202,36 @@ pub async fn kicad_link(app: tauri::AppHandle, path: String) -> Result<Option<Ki
     Ok(Some(info))
 }
 
+/// What KiCad's global settings looked like, as a short text for the checks' report cache:
+/// the global symbol and footprint library tables and the settings file (name, size and
+/// change time). A report depends on them (a project that names a library from the global
+/// table), so a change makes the cached reports stale. The libraries' own files aren't
+/// covered, only the tables that say which ones there are.
+#[tauri::command]
+pub async fn kicad_context(app: tauri::AppHandle) -> Result<String, String> {
+    let program = linked_program(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let version = version(Path::new(&program))?;
+        let series = version.split('.').take(2).collect::<Vec<_>>().join(".");
+        Ok(library_stamp(&version, user_dirs(&series).map(|(config, _)| config).as_deref()))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn library_stamp(version: &str, config: Option<&Path>) -> String {
+    let mut out = version.to_string();
+    for name in ["sym-lib-table", "fp-lib-table", "kicad_common.json"] {
+        let meta = config.and_then(|c| std::fs::metadata(c.join(name)).ok());
+        let stamp = meta.map_or("-".to_string(), |m| {
+            let t = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
+            format!("{}:{t}", m.len())
+        });
+        out.push_str(&format!("|{name}={stamp}"));
+    }
+    out
+}
+
 /// Open a project (`.kicad_pro`) in the linked KiCad, without waiting for it.
 #[tauri::command]
 pub fn kicad_open(app: tauri::AppHandle, project: String) -> Result<(), String> {
@@ -584,6 +614,21 @@ mod tests {
         write_link(&file, None).unwrap(); // unlinking twice is fine
         assert!(program_from(&file).is_err());
         std::fs::remove_dir_all(prefix).unwrap();
+    }
+
+    #[test]
+    fn the_library_stamp_follows_the_global_tables() {
+        let dir = temp("stamp");
+        let none = library_stamp("10.0.6", Some(&dir));
+        assert_eq!(none, "10.0.6|sym-lib-table=-|fp-lib-table=-|kicad_common.json=-");
+        std::fs::write(dir.join("sym-lib-table"), "(sym_lib_table)").unwrap();
+        let one = library_stamp("10.0.6", Some(&dir));
+        assert_ne!(one, none);
+        std::fs::write(dir.join("sym-lib-table"), "(sym_lib_table (lib))").unwrap();
+        assert_ne!(library_stamp("10.0.6", Some(&dir)), one); // a different size
+        assert_eq!(library_stamp("10.0.6", None), none);
+        assert_ne!(library_stamp("10.0.7", None), none);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

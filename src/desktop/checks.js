@@ -11,6 +11,8 @@ export function checksApi() {
       if (!k) return { ok: false, title: "Link KiCad in Settings first" };
       return { ok: true, title: `Checks run with KiCad ${k.version}`, version: k.version };
     },
+    /** KiCad's global library tables, as text for the report cache key. */
+    context: () => invoke("kicad_context"),
     run(kind, files, target) {
       const k = linkedKicad();
       if (!k) return Promise.reject(new Error("Link KiCad in Settings first"));

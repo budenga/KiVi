@@ -259,7 +259,9 @@ class DiffApp {
   /** ERC and DRC of both sides, from the cache or KiCad: {erc: {a, b}, drc: {a, b}} of violation lists, plus which sheet is in which file. */
   async runChecks(res, cmp = this.cmp) {
     const api = this.checksApi;
-    const { version } = api.status();
+    const { version: kicadVersion } = api.status();
+    // KiCad's version plus a stamp of its global library tables: a report depends on both.
+    const version = (await api.context?.().catch(() => null)) ?? kicadVersion;
     const dir = dirname(res.pro);
     const out = { erc: null, drc: null, sheetFiles: new Map() };
     const sides = {};

@@ -292,6 +292,7 @@ pub fn run() {
             kicad::kicad_link,
             kicad::kicad_open,
             kicad::kicad_check,
+            kicad::kicad_context,
             git::git_info,
             git::git_status,
             git::git_clone,

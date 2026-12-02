@@ -497,6 +497,9 @@ README doesn't: conventions, environment and pitfalls.
 
 ## ERC/DRC checks
 
+- Report cache key (cache.js): KiCad's version plus `kicad_context` (name, size and change
+  time of the global `sym-lib-table`, `fp-lib-table` and `kicad_common.json`), so changing
+  the global tables drops stale reports; the library files' own contents aren't covered.
 - `kicad.rs` `kicad_check(files, kind, target)`: the program is **not** taken from the page:
   `kicad_link` (Settings → Save, via `linkKicad` in tauri.js) writes it to
   `linked-kicad.json` in the app's config folder and `kicad_check`, `kicad_open` (and the
