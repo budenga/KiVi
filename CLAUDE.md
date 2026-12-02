@@ -292,7 +292,7 @@ here; the user decides). The web pages are the desktop pages without `window.__T
   Roadmap (managed config, GHES, SAML, several accounts) is not implemented.
 - **Tokens in the OS credential store** (`src-tauri/src/secrets.rs`, `keyring`
   3: Keychain / Credential Manager / Secret Service). One item per account on
-  every OS: service `app.kivi.desktop`, name `<forge>` (later
+  every OS: service = the app's bundle identifier (`app.kivi.desktop`, read from the config at start-up by `secrets::init_service`, so a test build with another identifier has its own items), name `<forge>` (later
   `<forge>:<login>`, validated), value the JSON the page builds,
   `{token, refreshToken, same}`. `same` means auth.token is the token itself, so
   the token isn't stored twice and the "pasted token" check still works; items

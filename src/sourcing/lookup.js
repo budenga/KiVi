@@ -37,14 +37,19 @@ export function createSourcing({ invoke, cache, now = () => Date.now() }) {
       };
       for (const provider of PROVIDER_ORDER.filter((p) => providers.includes(p))) {
         const missing = [];
+        const stale = new Map(); // refresh: what the cache has, kept for the numbers the provider fails to answer
+        const answered = new Set();
         for (const mpn of wanted) {
-          const entry = refresh ? null : await cache.get(cacheKey(provider, mpn, currency));
+          const entry = await cache.get(cacheKey(provider, mpn, currency));
           const part = isFresh(entry, now()) ? normalisePart(entry.part) : null;
-          if (part) {
+          if (part && !refresh) {
             add(mpn, part);
             fromCache++;
             done++;
-          } else missing.push(mpn);
+          } else {
+            if (part) stale.set(mpn, part);
+            missing.push(mpn);
+          }
         }
         onProgress(done, total);
         for (let i = 0; i < missing.length; i += CHUNK) {
@@ -62,12 +67,15 @@ export function createSourcing({ invoke, cache, now = () => Date.now() }) {
             const part = normalisePart(raw);
             if (!part) continue;
             add(part.mpn, part);
+            answered.add(part.mpn);
             await cache.put(cacheKey(provider, part.mpn, currency), { at: now(), part });
           }
           done += chunk.length;
           onProgress(done, total);
           if (answer?.error) break;
         }
+        // A refresh the provider couldn't answer keeps the earlier (still fresh) numbers instead of blanking them.
+        for (const [mpn, part] of stale) if (!answered.has(part.mpn) && !answered.has(mpn)) add(mpn, part);
       }
       const info = new Map();
       for (const [k, parts] of partsBy) {

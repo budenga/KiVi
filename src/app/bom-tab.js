@@ -42,10 +42,11 @@ export class BomTab {
       this.info = r.info;
       this.boards = r.config.qty;
       this.sourcingProviders = r.providers;
-      const missing = new Set(mpns.map(mpnKey)).size - r.info.size;
+      const distinct = new Set(mpns.map(mpnKey)).size;
+      const missing = distinct - r.info.size;
       const problems = errorsText(r.errors);
       note.textContent = r.providers.length
-        ? `${r.info.size} of ${new Set(mpns.map(mpnKey)).size} part numbers found${missing ? ` (${missing} unknown to ${r.providers.length > 1 ? "them" : "it"})` : ""}; prices for ${r.config.qty} boards.${problems ? ` ${problems}` : ""}`
+        ? `${r.info.size} of ${distinct} part numbers found${missing ? ` (${missing} unknown to ${r.providers.length > 1 ? "them" : "it"})` : ""}; prices for ${r.config.qty} boards.${problems ? ` ${problems}` : ""}`
         : "No distributor to ask: add a key or switch LCSC on in Settings → Sourcing.";
       $("#bom-sourcing-refresh").hidden = !r.providers.length;
       this.renderTable();
@@ -97,7 +98,7 @@ export class BomTab {
         )
         .join("")}</tbody>` +
       `<tfoot><tr><td class="muted">${rows.length} lines</td><td class="qty">${total}</td><td colspan="${cols.length - 2 + src.length}"></td></tr></tfoot>`;
-    for (const th of document.querySelectorAll("#bom-table th")) {
+    for (const th of document.querySelectorAll("#bom-table th[data-key]")) {
       th.addEventListener("click", () => {
         this.sort = { key: th.dataset.key, dir: this.sort.key === th.dataset.key ? -this.sort.dir : 1 };
         this.renderTable();
@@ -108,11 +109,18 @@ export class BomTab {
     }
   }
 
+  /** How many parts of the project carry this manufacturer part number (DNP ones aren't bought). */
+  totalFor(mpn) {
+    const k = mpnKey(mpn);
+    return this.parts.filter((p) => !p.dnp && mpnKey(lineMpn(p)) === k).length || 1;
+  }
+
   /** The sourcing cells of one BOM line: priced for this line's quantity × the boards. */
   sourcingCells(r) {
     const mpn = lineMpn(r);
     const info = mpn ? this.info.get(mpnKey(mpn)) : null;
-    const needed = r.refs.length * this.boards;
+    // What is bought is every part with this number (whatever the grouping, and however the lines were split), not this row's.
+    const needed = (mpn ? this.totalFor(mpn) : r.refs.length) * this.boards;
     const warn = partWarnings(info, needed).join("; ");
     return `<td>${lifecycleHtml(info)}</td><td>${stockHtml(info, needed)}</td><td title="${escapeHtml(warn)}">${priceHtml(info, needed)}</td><td>${linkHtml(info)}</td>`;
   }

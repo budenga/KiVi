@@ -47,6 +47,10 @@ check(unitPrice(part("lcsc", "A", { priceBreaks: [] }), 5) === null, "no price")
   eq(c.providers, ["digikey", "mouser", "lcsc"], "providers listed in order");
   const d = combine([part("digikey", "A", { stock: 0, priceBreaks: [] }), part("lcsc", "A", { stock: 3 })]);
   check(d.provider === "lcsc", "a provider with neither price nor stock is skipped");
+  // Stock is the best any provider has: DigiKey lists prices for a part it has none of
+  const e = combine([part("digikey", "A", { stock: 0, priceBreaks: [{ qty: 1, price: 1, currency: "USD" }] }), part("mouser", "A", { stock: 50000 })]);
+  check(e.stock === 50000 && partWarnings(e, 100).length === 0, "stock from the provider that has some");
+  check(formatMoney(-5.5e-17, "USD") === "$0", "float noise is no change");
   check(combine([]) === null, "nothing known");
   check(combine([part("lcsc", "A", { lifecycle: "unknown" })]).lifecycle === "unknown", "unknown stays unknown");
 }
@@ -81,8 +85,8 @@ eq(partWarnings(null, 5), [], "unknown part: no warning");
 }
 
 // ---- money formatting ----
-eq([formatMoney(0.34, "USD"), formatMoney(-0.125, "EUR"), formatMoney(12, "CHF"), formatMoney(0.0004, "USD")], ["+$0.34", "−€0.125", "+12 CHF", "+$0.0004"], "signed amounts");
-eq([formatPrice(0.016, "USD"), formatPrice(0.0187, "EUR"), formatPrice(2.5, "GBP"), formatPrice(0.00084, "USD")], ["$0.016", "€0.019", "£2.5", "$0.00084"], "unit prices");
+eq([formatMoney(0.34, "USD"), formatMoney(-0.125, "EUR"), formatMoney(12, "CHF"), formatMoney(0.0004, "USD")], ["+$0.34", "−€0.125", "+12.00 CHF", "+$0.0004"], "signed amounts");
+eq([formatPrice(0.016, "USD"), formatPrice(0.0187, "EUR"), formatPrice(2.5, "GBP"), formatPrice(0.00084, "USD")], ["$0.016", "€0.019", "£2.50", "$0.00084"], "unit prices");
 
 // ---- html snippets ----
 {

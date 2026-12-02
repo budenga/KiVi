@@ -921,7 +921,8 @@ class DiffApp {
       if (this.res === res) this.renderBom(res);
     } catch (e) {
       note.textContent = `Couldn't check sourcing: ${e.message ?? e}`;
-      button.disabled = false;
+    } finally {
+      button.disabled = false; // also after "nothing to look up": the button must never stay greyed out
     }
   }
 

@@ -82,7 +82,10 @@ export function combine(parts) {
   if (!list.length) return null;
   const base = list.find((p) => p.priceBreaks.length || p.stock) ?? list.find((p) => p.stock !== null) ?? list[0];
   const lifecycle = list.map((p) => p.lifecycle).reduce((w, l) => (LIFECYCLE_RANK[l] > LIFECYCLE_RANK[w] ? l : w), "unknown");
-  return { ...base, lifecycle, providers: list.map((p) => p.provider) };
+  // Stock is what any provider has (DigiKey lists prices for parts it has none of): the largest figure known.
+  const stocks = list.map((p) => p.stock).filter((s) => s !== null && s !== undefined);
+  const stock = stocks.length ? Math.max(...stocks) : null;
+  return { ...base, stock, lifecycle, providers: list.map((p) => p.provider) };
 }
 
 /** A warning line for a lifecycle that isn't "active", else null. */
@@ -119,7 +122,7 @@ export function costDelta(changes, infoFor, boards) {
     const mpn = lineMpn(line);
     const info = mpn ? infoFor(mpn) : null;
     const price = info ? unitPrice(info, qty * boards) : null;
-    return price ? { cost: price.price * qty, currency: price.currency } : null;
+    return price?.currency ? { cost: price.price * qty, currency: price.currency } : null; // a price with no currency can't be added up
   };
   for (const c of changes) {
     const before = c.kind === "added" ? { cost: 0, currency: null } : lineCost(c.before, c.qtyBefore);
@@ -139,20 +142,23 @@ export function costDelta(changes, infoFor, boards) {
   return { delta, unpriced };
 }
 
+const SYMBOLS = { USD: "$", EUR: "€", GBP: "£" };
+
 /** "+$0.34" / "−0.12 EUR": a signed amount with its currency. */
 export function formatMoney(amount, currency) {
-  const sign = amount < 0 ? "−" : "+";
-  const abs = Math.abs(amount);
+  const rounded = Math.round(amount * 1e4) / 1e4; // float noise (−5.5e-17) is not a change
+  const sign = rounded < 0 ? "−" : rounded > 0 ? "+" : "";
+  const abs = Math.abs(rounded);
   const digits = abs >= 1 ? 2 : abs >= 0.01 ? 3 : 4;
-  const symbol = { USD: "$", EUR: "€", GBP: "£" }[currency];
-  const n = abs.toFixed(digits).replace(/(\.\d*?)0+$/, "$1").replace(/\.$/, "");
+  const symbol = SYMBOLS[currency];
+  const n = abs >= 1 ? abs.toFixed(2) : abs.toFixed(digits).replace(/(\.\d*?)0+$/, "$1").replace(/\.$/, "");
   return symbol ? `${sign}${symbol}${n}` : `${sign}${n} ${currency}`;
 }
 
 /** An unsigned price: "$0.016", "0.0187 EUR". */
 export function formatPrice(price, currency) {
-  const symbol = { USD: "$", EUR: "€", GBP: "£" }[currency];
+  const symbol = SYMBOLS[currency];
   const n = price >= 1 ? price.toFixed(2) : price >= 0.01 ? price.toFixed(3) : price.toPrecision(2);
-  const t = String(Number(n));
+  const t = price >= 1 ? n : String(Number(n));
   return symbol ? `${symbol}${t}` : `${t} ${currency}`;
 }
