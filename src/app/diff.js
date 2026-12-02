@@ -222,7 +222,7 @@ class DiffApp {
     const projects = new Map(); // .kicad_pro path → true
     for (const fl of cmp.files.filter((x) => DIFFABLE.test(x.path) || DIFFABLE.test(x.previous ?? ""))) {
       const side = fl.status === "removed" ? "base" : "head";
-      const { pro } = await this.projectInfo(side, side === "base" ? fl.previous : fl.path);
+      const pro = await this.owningProject(side, side === "base" ? fl.previous : fl.path);
       if (pro) projects.set(pro, true);
     }
     const added = [];
@@ -247,6 +247,20 @@ class DiffApp {
       const res = this.cache.get(fl.path);
       const cnt = $(`#cnt-${cmp.files.indexOf(fl)}`);
       if (res && cnt) cnt.textContent = String(res.diff.summary.added + res.diff.summary.removed + res.diff.summary.modified);
+    }
+  }
+
+  /**
+   * The project a changed file belongs to: the nearest `.kicad_pro` in its folder or above
+   * it, since a hierarchical sheet may live in a subfolder of the project's.
+   */
+  async owningProject(side, path) {
+    let dir = dirname(path);
+    for (;;) {
+      const { pro } = await this.projectInfo(side, dir ? `${dir}/_` : "_");
+      if (pro) return pro;
+      if (!dir) return null;
+      dir = dirname(dir);
     }
   }
 
