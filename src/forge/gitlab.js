@@ -646,12 +646,12 @@ export class GitLabReviews {
 
 const checklistRecord = (n, url = null) => ({ id: n.id, body: n.body ?? "", url, author: n.author?.username ?? null });
 
-/** The merge request's KiVi checklist (its first note with the marker), or null. At most 3 pages of 100 notes. */
+/** The merge request's KiVi checklist (its oldest note with the marker), or null. At most 3 pages of 100 notes. */
 async function findChecklist(nwo, mr, token, fetchFn = null) {
   const url = `/projects/${pid(nwo)}/merge_requests/${mr}`;
   const notes = await pages(`${url}/notes?sort=asc&order_by=created_at`, token, { max: 3, fetch: fetchFn });
-  const hit = notes.findLast((n) => !n.system && isChecklist(n.body)); // the newest real one
-  if (!hit && notes.length >= 300) throw new Error("This merge request has too many notes to look for the checklist");
+  const hit = notes.find((n) => !n.system && isChecklist(n.body)); // the oldest real one (a later copy is somebody pasting one)
+  if (!hit && notes.truncated) throw new Error("This merge request has too many notes to look for the checklist");
   return hit ? checklistRecord(hit, `${WEB}/${nwo}/-/merge_requests/${mr}#note_${hit.id}`) : null;
 }
 

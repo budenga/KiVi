@@ -25,7 +25,7 @@
 //   host.writeHash()             (optional)
 
 import { ISSUE_LABEL, anchorLabel, anchorKind, renderCommentText } from "../review.js";
-import { forge } from "../forge/index.js";
+import { forge, repoKey } from "../forge/index.js";
 import { BUILT_IN, decodeChecklist, encodeChecklist, setItem } from "../checklist.js";
 import { ChecklistView } from "./checklist-ui.js";
 import { trackPath, circlePath } from "../pcb/shapes.js";
@@ -198,6 +198,7 @@ export class ReviewStore {
         // The pull request's comments must load; its issues are extra, so their failure
         // (e.g. a GitHub App without the Issues permission) only leaves a note.
         this.issueError = null;
+        const seq = ++this.clSeq; // a checklist read older than a tick or a newer read must not put its text back
         const [comments, issues, closing, checklist] = await Promise.all([
           api.load(),
           issueApi.load().catch((e) => (console.warn(e), (this.issueError = e.message), [])),
@@ -206,7 +207,7 @@ export class ReviewStore {
         ]);
         if (api !== this.api) return;
         this.closing = closing;
-        this.checklist = checklist;
+        if (checklist !== undefined && seq === this.clSeq) this.checklist = checklist; // undefined: the read failed, keep what is shown
         threads = [...comments, ...issues];
       }
       if (api !== this.api) return;
@@ -235,6 +236,7 @@ export class ReviewStore {
   async readChecklist(api) {
     if (api === this.api) this.checklistError = null;
     if (!api.loadChecklist) return null;
+    if (api.readsNeedSignIn && !api.canWrite) return null; // GitLab answers 401 for notes signed out: no request, no raw error
     try {
       const rec = this.withData(await api.loadChecklist());
       // Who may tick it: its author, or people with write access (asked once per read, only when signed in).
@@ -243,7 +245,7 @@ export class ReviewStore {
     } catch (e) {
       console.warn(e);
       if (api === this.api) this.checklistError = e.message; // a slow failure of the previous pull request says nothing here
-      return null;
+      return undefined; // not "no checklist": the one on screen stays
     }
   }
 
@@ -256,7 +258,7 @@ export class ReviewStore {
     const seq = ++this.clSeq;
     const cl = await this.readChecklist(api);
     // A read that started before a newer read or a write must not put its older text back.
-    if (api === this.api && seq === this.clSeq) {
+    if (api === this.api && seq === this.clSeq && cl !== undefined) {
       this.checklist = cl;
       this.emit();
     }
@@ -283,9 +285,22 @@ export class ReviewStore {
     if (!template) throw new Error("Pick a template");
     await this.reloadChecklist();
     if (this.checklistError) throw new Error(`Couldn't check for an existing checklist: ${this.checklistError}`);
-    if (this.checklist) return; // someone added one meanwhile
-    this.checklist = this.withData(await this.api.createChecklist(encodeChecklist(template)));
+    if (this.checklist) return false; // someone added one meanwhile
+    // The creator is the comment's author: allowed to tick it (the next read says the same).
+    this.checklist = { ...this.withData(await this.api.createChecklist(encodeChecklist(template))), canEdit: true };
+    this.forgetBadge();
     this.emit();
+    return true;
+  }
+
+  /** The home page caches each pull request's "7/15" badge by its update time, which a comment edit may not change. */
+  forgetBadge() {
+    try {
+      const prefix = `kivi.checklist:${repoKey(this.host, `${this.pr.owner}/${this.pr.repo}`)}#${this.pr.number}:`;
+      for (const k of Object.keys(sessionStorage)) if (k.startsWith(prefix)) sessionStorage.removeItem(k);
+    } catch {
+      /* no storage: nothing cached */
+    }
   }
 
   /** Tick or untick an item: the comment is re-read first, so other ticks stay. */
@@ -295,6 +310,7 @@ export class ReviewStore {
     const rec = await this.api.updateChecklist(cl.id, (body) => setItem(body, item.text, done, item.line));
     this.clSeq++;
     this.checklist = { ...this.withData({ ...cl, ...rec, url: rec.url ?? cl.url }), canEdit: cl.canEdit };
+    this.forgetBadge();
     this.emit();
   }
 

@@ -20,7 +20,7 @@ const MARKER_LINE = /^<!--\s*kivi:(\{[^\n]*?"checklist"[^\n]*?\})\s*-->$/;
 const FOOTER = /\n*<sub>📍 KiVi · checklist<\/sub>[ \t]*/;
 const FOOTER_LINE = /^<sub>📍 KiVi · checklist<\/sub>$/;
 // "- [ ] x", "* [x] x", "+ [ ] x", "1. [ ] x" (any spaces or tabs after the bullet), as GitHub and GitLab render them.
-const ITEM = /^(\s*(?:[-*+]|\d+[.)])[ \t]+\[)([ xX])(\][ \t]*)(.*)$/;
+const ITEM = /^(\s*(?:[-*+]|\d+[.)])[ \t]+\[)([ xX])(\](?:[ \t]+|(?=$)))(.*)$/; // GFM: whitespace (or the end) must follow the "]"
 const HRULE = /^\s*([-*_])(?:\s*\1){2,}\s*$/;
 
 /** For each line of `lines`: whether it is inside (or is the fence of) a fenced code block. */
@@ -206,7 +206,7 @@ export function parseTemplate(id, text) {
     else if ((m = /^#{2,6}\s+(.+)$/.exec(line))) {
       if (cur.items.length) sections.push(cur);
       cur = { title: inert(m[1].trim()), items: [] };
-    } else if ((m = /^\s*[-*]\s+(?:\[[ xX]\]\s+)?(.+)$/.exec(line))) cur.items.push(inert(m[1].trim()));
+    } else if ((m = /^\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?(.+)$/.exec(line)) && !/^\[[ xX]?\]$/.test(m[1].trim()) && !/^\s{2,}|^\t/.test(raw)) cur.items.push(inert(m[1].trim())); // not an empty "- [ ]", not a nested bullet
   }
   if (cur.items.length) sections.push(cur);
   if (!sections.length) return null;
@@ -275,6 +275,7 @@ export function progressText(c) {
  * is gone (the checklist was edited meanwhile).
  */
 export function setItem(body, text, done, hint = 0) {
+  const crlf = /\r\n/.test(body); // a body written with CRLF (GitHub's web editor) keeps its line endings
   const lines = String(body).replace(/\r\n/g, "\n").split("\n");
   const hits = [];
   const inFence = fenced(lines);
@@ -285,7 +286,7 @@ export function setItem(body, text, done, hint = 0) {
   if (!hits.length) return null;
   const at = hits.reduce((a, b) => (Math.abs(b - hint) < Math.abs(a - hint) ? b : a));
   lines[at] = lines[at].replace(ITEM, (_, a, _x, c, d) => `${a}${done ? "x" : " "}${c}${d}`);
-  return lines.join("\n");
+  return lines.join(crlf ? "\r\n" : "\n");
 }
 
 /** Strip the footer and marker: what the forge shows a reader is the Markdown above them. */

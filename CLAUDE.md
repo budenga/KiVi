@@ -361,6 +361,8 @@ README doesn't: conventions, environment and pitfalls.
 
 ## Review checklists
 
+- Review findings (2026-12-02): the checklist is the **oldest** comment with the marker on both forges (a later copy is somebody pasting one); the creator can tick at once (`canEdit: true` after create); every read goes through `clSeq` and a failed read keeps what is shown (`undefined` = failed, `null` = none); a tick or create drops the inbox's cached badge (`forgetBadge`); the picker remembers its choice; bodies keep CRLF; `- [ ]x` without a space isn't an item; templates come from the head commit (a contributor can influence what is posted under the reviewer's name: documented, not changed).
+
 - `src/checklist.js` (no DOM): the format, the built-in templates (`BUILT_IN`,
   own wording, 10–12 items each), `parseTemplate` for `.kivi/checklists/*.md`
   (`# Title`, `## Section`, list items), `encodeChecklist`/`decodeChecklist`,

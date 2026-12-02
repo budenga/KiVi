@@ -35,7 +35,7 @@ export class ChecklistView {
       if (!s.canWrite) return void (this.slot.innerHTML = s.checklistError ? `<div class="cl-note muted">Checklist: ${esc(s.checklistError)}</div>` : "");
       this.slot.innerHTML = this.picking
         ? `<div class="cl-pick"><label class="muted" for="cl-template">Checklist template</label>
-            <select id="cl-template">${(s.templates ?? []).map((t) => `<option value="${esc(t.id)}">${esc(t.title)}${t.custom ? " (this repository)" : ""}</option>`).join("")}</select>
+            <select id="cl-template">${(s.templates ?? []).map((t) => `<option value="${esc(t.id)}" ${t.id === this.chosen ? "selected" : ""}>${esc(t.title)}${t.custom ? " (this repository)" : ""}</option>`).join("")}</select>
             <div class="row gap"><button class="btn small primary" data-cl="create" ${this.busy ? "disabled" : ""}>Add to ${name}</button><button class="btn small" data-cl="cancel">Cancel</button></div></div>`
         : `<button class="btn small cl-add" data-cl="pick">Add a checklist…</button>${s.checklistError ? `<div class="cl-note muted">${esc(s.checklistError)}</div>` : ""}`;
     } else {
@@ -61,6 +61,7 @@ export class ChecklistView {
 
   bind() {
     const s = this.store;
+    this.slot.querySelector("#cl-template")?.addEventListener("change", (e) => (this.chosen = e.target.value)); // survives the re-renders
     for (const b of this.slot.querySelectorAll("[data-cl]")) {
       b.addEventListener("click", async () => {
         const act = b.dataset.cl;
@@ -78,8 +79,12 @@ export class ChecklistView {
           this.render();
         } else if (act === "create") {
           const id = this.slot.querySelector("#cl-template")?.value;
-          await this.run(() => s.newChecklist(s.templates.find((t) => t.id === id)), "Checklist added");
-          this.picking = false;
+          let added = false;
+          const ok = await this.run(async () => (added = await s.newChecklist(s.templates.find((t) => t.id === id))));
+          if (ok) {
+            toast(added ? "Checklist added" : "The pull request already has a checklist");
+            this.picking = false; // a failed add keeps the picker and the choice
+          }
           this.render();
         }
       });
@@ -95,10 +100,12 @@ export class ChecklistView {
     try {
       await fn();
       if (done) toast(done);
+      return true;
     } catch (e) {
       console.error(e);
       toast(e.message, true);
       await this.store.reloadChecklist().catch(() => {}); // show what's there now
+      return false;
     } finally {
       this.busy = false;
       this.render();

@@ -197,9 +197,9 @@ const check = (cond, msg) => {
   const f1 = async (url, init = {}) => (/\/issues\/7\/comments/.test(url) ? reply(200, comments) : reply(404, {}));
   const api = new GitHubReviews({ owner: "o", repo: "r", pr: 7, token: "t", fetch: f1 });
   check((await api.loadChecklist())?.id === 2, "C1 GitHub: the real checklist wins over a comment that quotes the marker");
-  // newest real one
-  comments = [{ id: 3, body: posted, user: { login: "a" } }, { id: 4, body: posted, user: { login: "b" } }];
-  check((await api.loadChecklist())?.id === 4, "C1 GitHub: the newest real checklist");
+  // the oldest real one: a later copy is somebody pasting a checklist
+  comments = [{ id: 3, body: posted, user: { login: "a" } }, { id: 4, body: posted.replace(/\[ \]/g, "[x]"), user: { login: "b" } }];
+  check((await api.loadChecklist())?.id === 3, "C1 GitHub: the oldest real checklist wins over a pasted copy");
   // truncation is an error, not 'none'
   comments = Array.from({ length: 100 }, (_, i) => ({ id: 10 + i, body: "hi", user: { login: "x" } }));
   const f3 = async (url) => reply(200, comments);
