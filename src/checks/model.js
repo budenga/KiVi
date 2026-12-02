@@ -46,7 +46,7 @@ export function parseReport(report, kind) {
   } else {
     for (const group of ["violations", "unconnected_items", "schematic_parity"]) for (const v of json[group] ?? []) add(v, null, group);
   }
-  const sorted = out.sort((a, b) => (SEVERITY_RANK[a.severity] ?? 9) - (SEVERITY_RANK[b.severity] ?? 9) || a.type.localeCompare(b.type) || a.description.localeCompare(b.description));
+  const sorted = out.sort(order);
   // Rules the project set to "ignore" aren't reported at all: a violation of one that vanishes is silenced, not fixed.
   sorted.ignored = new Set((json.ignored_checks ?? []).map((c) => c.key).filter(Boolean));
   return sorted;
