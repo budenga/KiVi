@@ -104,7 +104,7 @@ README doesn't: conventions, environment and pitfalls.
     SHA). 48 cards per page; boards over 30 MB get no thumbnail.
   - **Part search** (`src/search/parts.js`, pure): the same worker that renders a
     board thumbnail returns its parts (`extractParts`: `{r, v, f, m}` = reference,
-    value, library id, MPN property), stored in the IndexedDB database `kivi-parts`
+    value, library id, MPN property), stored in the IndexedDB database `kivi-parts` (deleted by `clearAccountCaches` when the account changes or signs out)
     (same keys as `kivi-thumbs`, successes only) and held in memory; the gallery
     filter (`#project-filter`) runs `searchProjects` over the gallery's own
     projects (`projects()`, so only what the current account and local projects
