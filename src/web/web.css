@@ -2,9 +2,9 @@
 .web-banner { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 6px 16px; font-size: 12.5px; background: var(--surface-2, #21262d); border-bottom: 1px solid var(--border, #30363d); color: var(--muted, #8b949e); }
 .web-banner strong { color: var(--text, #e6edf3); font-weight: 600; }
 .web-banner a { color: var(--accent, #f0a63b); }
+.web-banner button { margin-left: auto; }
 .web-error { margin: 24px auto; max-width: 560px; padding: 14px 16px; border: 1px solid var(--border, #30363d); border-radius: 6px; font-size: 14px; }
 .web-error a { color: var(--accent, #f0a63b); }
-.web-banner button { margin-left: auto; }
 [data-web] #comment-mode, [data-web] .cm-fab { display: none !important; }
 body.start { overflow: auto; }
 .start-main { display: block; flex: 0 0 auto; max-width: 640px; margin: 48px auto; padding: 0 16px; }

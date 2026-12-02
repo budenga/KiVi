@@ -8,10 +8,8 @@ document.documentElement.dataset.web = "1";
 // Both pages need a repository in their address; without one (or with a desktop-only link: folder=, local=) the
 // landing page explains. Nothing else runs on this page then.
 const hash = location.hash.slice(1);
-const isViewer = /(^|\/)(index\.html)?$/.test(location.pathname);
-const isDiff = /(^|\/)diff\.html$/.test(location.pathname);
-const redirecting = (isViewer || isDiff) && !/(^|&)g[hl]=/.test(hash);
-if (redirecting) {
+const isViewerOrDiff = /(^|\/)(index\.html|diff\.html)?$/.test(location.pathname);
+if (isViewerOrDiff && !/(^|&)g[hl]=/.test(hash)) {
   location.replace(`start.html${/(^|&)(folder|local)=/.test(hash) ? "?desktop=1" : ""}`);
   throw new Error("redirecting to the start page"); // stops this module: nothing below belongs on a page that is leaving
 }
