@@ -702,8 +702,9 @@ async fn fab_outputs_with(program: String, files: Vec<ProjectFile>, pcb: String)
             .map(|(path, full)| {
                 let size = std::fs::metadata(&full).map(|m| m.len()).unwrap_or(0);
                 let text = (path.ends_with(".drl") || path.ends_with(".csv")) && size <= 4_000_000;
-                let hash = std::fs::read(&full).map(|d| content_hash(&d)).unwrap_or_default();
-                OutputFile { path, size, text: text.then(|| std::fs::read_to_string(&full).unwrap_or_default()), hash }
+                let data = std::fs::read(&full).unwrap_or_default();
+                let hash = content_hash(&data);
+                OutputFile { path, size, text: text.then(|| String::from_utf8(data).unwrap_or_default()), hash }
             })
             .collect())
     })

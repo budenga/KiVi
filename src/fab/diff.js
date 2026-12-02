@@ -106,10 +106,11 @@ export function summariseOutputs(outputs, opts = {}) {
   const layers = gerbers.map((o) => layerName(o.path, opts.name)).sort();
   // Per layer, a hash of the plot without its date: tells a layer whose artwork changed.
   const hashes = Object.fromEntries(gerbers.filter((o) => o.hash).map((o) => [layerName(o.path, opts.name), o.hash]));
-  const drill = outputs.filter((o) => /\.drl$/i.test(o.path)).flatMap((o) => parseDrill(o.text));
+  const drillFiles = outputs.filter((o) => /\.drl$/i.test(o.path));
+  const drill = drillFiles.flatMap((o) => parseDrill(o.text));
   const pos = outputs.filter((o) => /positions?\.csv$/i.test(o.path)).flatMap((o) => parsePositions(o.text));
   // A drill file's hash catches what the per-tool counts can't: a hole moved, a slot lengthened.
-  const drillHash = outputs.filter((o) => /\.drl$/i.test(o.path) && o.hash).map((o) => o.hash).sort().join("+");
+  const drillHash = drillFiles.filter((o) => o.hash).map((o) => o.hash).sort().join("+");
   return { layers, hashes, drill, drillHash, pos, outline: opts.outline ?? null };
 }
 
@@ -125,8 +126,9 @@ const drillLabel = (t) => `${mm(t.diameter)}${t.plated === true ? " plated" : t.
 export function diffFab(a, b) {
   const changes = [];
   const add = (kind, label, detail, rows) => changes.push({ kind, type: "fab", label, detail, ...(rows && { rows }) });
-  const A = a ?? { layers: [], drill: [], pos: [], outline: null };
-  const B = b ?? { layers: [], drill: [], pos: [], outline: null };
+  const empty = { layers: [], drill: [], pos: [], outline: null };
+  const A = a ?? empty;
+  const B = b ?? empty;
 
   // Gerber layers.
   const la = new Set(A.layers), lb = new Set(B.layers);

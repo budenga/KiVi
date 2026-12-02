@@ -33,20 +33,21 @@ export async function exportFabPackage(app, { step = false } = {}) {
   if (exporting) return; // a second click while the first is running would write the same file twice
   exporting = true;
   try {
-  const defaultName = packageName(entry.name ?? app.project?.name ?? "project", versionOf(app.source));
-  toast("Making the fabrication package with KiCad…");
-  const files = await collectProjectFiles(app.source, dir);
-  const parts = app.project ? projectParts(app.project) : [];
-  const extra = extraColumns(parts);
-  const csv = parts.length ? bomCsv(groupParts(parts, extra).sort((a, b) => a.refs[0].localeCompare(b.refs[0], undefined, { numeric: true })), extra) : null;
-  const summary = await invoke("kicad_export", { files, pcb: rel(entry.pcb), sch: entry.sch ? rel(entry.sch) : null, bomCsv: csv, step, defaultName });
-  // Rust asks where to save (a page can't choose the path): null = the user cancelled.
-  if (!summary) return toast("Cancelled");
-  const warn = summary.warnings.length ? ` (${summary.warnings.join("; ")})` : "";
-  toast(`Saved ${summary.files.length} files${warn}`, summary.warnings.length > 0);
+    const defaultName = packageName(entry.name ?? app.project?.name ?? "project", versionOf(app.source));
+    toast("Making the fabrication package with KiCad…");
+    const files = await collectProjectFiles(app.source, dir);
+    const parts = app.project ? projectParts(app.project) : [];
+    const extra = extraColumns(parts);
+    const csv = parts.length ? bomCsv(groupParts(parts, extra).sort((a, b) => a.refs[0].localeCompare(b.refs[0], undefined, { numeric: true })), extra) : null;
+    const summary = await invoke("kicad_export", { files, pcb: rel(entry.pcb), sch: entry.sch ? rel(entry.sch) : null, bomCsv: csv, step, defaultName });
+    // Rust asks where to save (a page can't choose the path): null = the user cancelled.
+    if (!summary) return toast("Cancelled");
+    const warn = summary.warnings.length ? ` (${summary.warnings.join("; ")})` : "";
+    toast(`Saved ${summary.files.length} files${warn}`, summary.warnings.length > 0);
   } finally {
     exporting = false;
   }
 }
 
+/** Set while a package is being made. */
 let exporting = false;

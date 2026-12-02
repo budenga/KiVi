@@ -248,7 +248,7 @@ class DiffApp {
       // What the fab gets changes only when the board does.
       const dir = dirname(pro);
       if (this.checksApi.fabOutputs && cmp.files.some((x) => x.path.endsWith(".kicad_pcb") && (!dir || x.path.startsWith(`${dir}/`)))) {
-        const fab = `${dirname(pro) ? `${dirname(pro)}/` : ""}${name} — fab outputs`;
+        const fab = `${dir ? `${dir}/` : ""}${name} — fab outputs`;
         cmp.files.push({ path: fab, previous: fab, status: "modified", fab: { pro, name } });
       }
     }
