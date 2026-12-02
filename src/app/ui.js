@@ -130,9 +130,7 @@ export function collapsible(head, body, expanded = false) {
 }
 
 /** Natural sort for references: R2 < R10, U1A < U1B. */
-export function refCompare(a, b) {
-  return String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: "base" });
-}
+export { refCompare } from "../bom/model.js";
 
 // Desktop: open the credential store before any page code runs. This module is
 // imported by every page, so the top-level await here means tokens are in place
