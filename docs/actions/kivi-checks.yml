@@ -6,8 +6,12 @@
 # .github/workflows/kivi-checks.yml in the repository it is for, with
 # tools/kivi_checks.py (stdlib only) next to it as .github/kivi_checks.py.
 #
-# - The container image (kicad/kicad:<version>): use the official one of the KiCad
-#   version your project is saved with.
+# - The container image (kicad/kicad:<version>@sha256:…): use the official one of the
+#   KiCad version your project is saved with, and keep its digest (a tag moves; the
+#   digest is what was tested). The plain image has no 3D models, which ERC and DRC
+#   don't need; only a STEP export would want the `-full` variant.
+# - Every action is pinned to a full commit SHA with its tag in a comment, so a moved
+#   tag can't change what runs. Update them on purpose (Dependabot understands this form).
 # - Pull requests from forks get a read-only token and can't be commented on:
 #   the comment step is skipped with a notice.
 name: KiVi checks
@@ -34,16 +38,16 @@ jobs:
     permissions:
       contents: read
     container:
-      image: kicad/kicad:10.0 # pin a digest (kicad/kicad@sha256:…) for reproducible runs
+      image: kicad/kicad:10.0@sha256:3f4a01786dfbe803a65f345c3342b765db9add913f5e9448f8356793714ddc34 # 10.0.8; the plain image is enough for ERC/DRC (no 3D models)
       options: --user root
     steps:
       # The tokens are not kept in .git/config: the script and the KiCad files of the
       # pull request run in this job, and they should find no credential.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           path: head
           persist-credentials: false
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ github.event.pull_request.base.sha }}
           path: base
@@ -87,7 +91,7 @@ jobs:
             fi
             mv "../out/$slug.comment.md.tmp" "../out/$slug.comment.md"
           done < ../out/projects.txt
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: kivi-checks
           path: out/*.comment.md
@@ -102,12 +106,12 @@ jobs:
       pull-requests: write
     steps:
       # The artifact doesn't exist when no project had anything to compare: that is fine.
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         continue-on-error: true
         with:
           name: kivi-checks
           path: out
-      - uses: actions/github-script@v7
+      - uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
         with:
           script: |
             const fs = require("fs");
