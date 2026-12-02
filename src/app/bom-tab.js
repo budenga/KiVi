@@ -42,10 +42,11 @@ export class BomTab {
       this.info = r.info;
       this.boards = r.config.qty;
       this.sourcingProviders = r.providers;
-      const missing = new Set(mpns.map(mpnKey)).size - r.info.size;
+      const distinct = new Set(mpns.map(mpnKey)).size;
+      const missing = distinct - r.info.size;
       const problems = errorsText(r.errors);
       note.textContent = r.providers.length
-        ? `${r.info.size} of ${new Set(mpns.map(mpnKey)).size} part numbers found${missing ? ` (${missing} unknown to ${r.providers.length > 1 ? "them" : "it"})` : ""}; prices for ${r.config.qty} boards.${problems ? ` ${problems}` : ""}`
+        ? `${r.info.size} of ${distinct} part numbers found${missing ? ` (${missing} unknown to ${r.providers.length > 1 ? "them" : "it"})` : ""}; prices for ${r.config.qty} boards.${problems ? ` ${problems}` : ""}`
         : "No distributor to ask: add a key or switch LCSC on in Settings → Sourcing.";
       $("#bom-sourcing-refresh").hidden = !r.providers.length;
       this.renderTable();
@@ -111,7 +112,7 @@ export class BomTab {
   /** How many parts of the project carry this manufacturer part number (DNP ones aren't bought). */
   totalFor(mpn) {
     const k = mpnKey(mpn);
-    return this.parts.filter((p) => !p.dnp && lineMpn(p) && mpnKey(lineMpn(p)) === k).length || 1;
+    return this.parts.filter((p) => !p.dnp && mpnKey(lineMpn(p)) === k).length || 1;
   }
 
   /** The sourcing cells of one BOM line: priced for this line's quantity × the boards. */

@@ -142,20 +142,22 @@ export function costDelta(changes, infoFor, boards) {
   return { delta, unpriced };
 }
 
+const SYMBOLS = { USD: "$", EUR: "€", GBP: "£" };
+
 /** "+$0.34" / "−0.12 EUR": a signed amount with its currency. */
 export function formatMoney(amount, currency) {
   const rounded = Math.round(amount * 1e4) / 1e4; // float noise (−5.5e-17) is not a change
   const sign = rounded < 0 ? "−" : rounded > 0 ? "+" : "";
   const abs = Math.abs(rounded);
   const digits = abs >= 1 ? 2 : abs >= 0.01 ? 3 : 4;
-  const symbol = { USD: "$", EUR: "€", GBP: "£" }[currency];
+  const symbol = SYMBOLS[currency];
   const n = abs >= 1 ? abs.toFixed(2) : abs.toFixed(digits).replace(/(\.\d*?)0+$/, "$1").replace(/\.$/, "");
   return symbol ? `${sign}${symbol}${n}` : `${sign}${n} ${currency}`;
 }
 
 /** An unsigned price: "$0.016", "0.0187 EUR". */
 export function formatPrice(price, currency) {
-  const symbol = { USD: "$", EUR: "€", GBP: "£" }[currency];
+  const symbol = SYMBOLS[currency];
   const n = price >= 1 ? price.toFixed(2) : price >= 0.01 ? price.toFixed(3) : price.toPrecision(2);
   const t = price >= 1 ? n : String(Number(n));
   return symbol ? `${symbol}${t}` : `${t} ${currency}`;
