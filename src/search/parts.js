@@ -93,7 +93,7 @@ export function chipsHtml(hit, base, esc) {
  * Search the indexed projects.
  * @param {{key: string}[]} projects  the projects to search (the gallery's, so only
  *   what the signed-in account and the local projects list; nothing else is read)
- * @param {Map<string, {r,v,f,m}[]>} index  parts per project key (`partsKey(p)` → parts)
+ * @param {Map<string, {r,v,f,m}[]>} index  parts per project key (`keyOf(project)` → parts)
  * @param {string} query
  * @param {(p: object) => string|null} keyOf  the index key of a project
  * @returns {{project: object, count: number, score: number, hits: object[]}[]}

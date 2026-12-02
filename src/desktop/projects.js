@@ -301,6 +301,14 @@ function pump() {
 const thumbKey = (p) => p.pcbSha ?? p.pcbStamp ?? null;
 
 const partsJobs = new Set();
+/** How many projects have a board whose parts aren't indexed yet. */
+const countUnindexed = (all) => all.filter((p) => p.pcb && !tooBig(p) && !partsIndex.has(thumbKey(p))).length;
+/** The text of a project's board, from disk or its forge. */
+async function boardText(p) {
+  if (p.local) return readLocalBoard(p);
+  const r = parseRepoKey(p.repoKey);
+  return r.forge.source({ owner: r.owner, repo: r.repo, ref: p.branch, token: tokenFor(r.forge) }).readText(p.pcb);
+}
 /** Fill the parts index for a board whose thumbnail came from the cache. Failures are not remembered. */
 async function indexPartsOf(p, k) {
   await loadParts();
@@ -308,9 +316,7 @@ async function indexPartsOf(p, k) {
   partsJobs.add(k);
   try {
     await limited(async () => {
-      const r = p.local ? null : parseRepoKey(p.repoKey);
-      const text = p.local ? await readLocalBoard(p) : await r.forge.source({ owner: r.owner, repo: r.repo, ref: p.branch, token: tokenFor(r.forge) }).readText(p.pcb);
-      await putParts(k, (await renderInWorker(text, p.pcb)).parts);
+      await putParts(k, (await renderInWorker(await boardText(p), p.pcb)).parts);
     });
   } catch (e) {
     console.warn("parts index:", p.pcb, e);
@@ -329,9 +335,7 @@ function thumbnail(p) {
       if (blob) indexPartsOf(p, k); // a thumbnail cached before the index existed (or lost its parts): read the board again for them, in the background
       if (!blob) {
         blob = await limited(async () => {
-          const r = p.local ? null : parseRepoKey(p.repoKey);
-          const text = p.local ? await readLocalBoard(p) : await r.forge.source({ owner: r.owner, repo: r.repo, ref: p.branch, token: tokenFor(r.forge) }).readText(p.pcb);
-          const done = await renderInWorker(text, p.pcb);
+          const done = await renderInWorker(await boardText(p), p.pcb);
           await putParts(k, done.parts);
           return rasterize(done);
         });
@@ -589,7 +593,7 @@ export function initProjects({ grid, status, filter, add = null, onWatched = nul
     const byName = q ? all.filter(named) : [];
     const nameKeys = new Set(byName.map((p) => p.key));
     const shown = q ? [...byName, ...found.map((h) => h.project).filter((p) => !nameKeys.has(p.key))] : all;
-    const unindexed = q ? all.filter((p) => p.pcb && !tooBig(p) && !partsIndex.has(thumbKey(p))).length : 0;
+    const unindexed = q ? countUnindexed(all) : 0;
     observer.disconnect();
     more.disconnect();
     const page = shown.slice(0, limit);
@@ -645,7 +649,7 @@ export function initProjects({ grid, status, filter, add = null, onWatched = nul
       const q = filter.value.trim().toLowerCase();
       if (!q) return;
       const all = projects();
-      const unindexed = all.filter((p) => p.pcb && !tooBig(p) && !partsIndex.has(thumbKey(p))).length;
+      const unindexed = countUnindexed(all);
       // A different result rebuilds the grid; only a changed count of unread boards just rewrites the note (a rebuild would
       // close an open card menu and drop the focus).
       if (partsSig(searchProjects(all, partsIndex, q, thumbKey)) !== lastPartsSig) queueRender();
