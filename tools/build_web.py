@@ -12,6 +12,7 @@ sign-in prompts). Its policy is the desktop's (src-tauri/tauri.conf.json) minus
 the Tauri IPC origins.
 """
 import json
+import os
 import shutil
 import sys
 from pathlib import Path
@@ -57,6 +58,13 @@ def main() -> None:
         shutil.copytree(ROOT / d, OUT / d, ignore=shutil.ignore_patterns("README.md", "*.map"))
     if WEB:
         shutil.copy2(ROOT / "src" / "web" / "start.html", OUT / "start.html")
+        (OUT / "src" / "web" / "start.html").unlink()  # the root copy is the one with the CSP; this one would be served without
+        # The desktop app's releases: the repository the build follows (as the updater does), not always upstream's.
+        repo = os.environ.get("KIVI_UPDATE_REPO", "XyleMora/KiVi")
+        if not (repo.count("/") == 1 and all(c.isalnum() or c in "-_." for c in repo.replace("/", ""))):
+            sys.exit(f"KIVI_UPDATE_REPO is not owner/repo: {repo}")
+        for f in [OUT / "start.html", OUT / "src" / "web" / "web.js"]:
+            f.write_text(f.read_text(encoding="utf-8").replace("https://github.com/XyleMora/KiVi/releases", f"https://github.com/{repo}/releases"), encoding="utf-8")
         csp = web_csp()
         for f in PAGES + ["start.html"]:
             page = OUT / f

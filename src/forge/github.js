@@ -36,7 +36,7 @@ async function request(path, { token = null, method = "GET", body, fetch: fetchF
 }
 
 function readError(r, data) {
-  const msg = r.status === 403 && r.headers?.get?.("x-ratelimit-remaining") === "0" ? "GitHub API rate limit reached — sign in to GitHub for a higher limit" : data.message || r.statusText;
+  const msg = r.status === 403 && r.headers?.get?.("x-ratelimit-remaining") === "0" ? (globalThis.__KIVI_WEB__ ? "GitHub API rate limit reached (60 requests an hour without signing in): try again later, or use the desktop app, which signs in" : "GitHub API rate limit reached — sign in to GitHub for a higher limit") : data.message || r.statusText;
   const err = new Error(`GitHub ${r.status}: ${msg}`);
   err.status = r.status;
   return err;

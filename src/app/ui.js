@@ -43,8 +43,10 @@ export const loadAccountSecret = async (name) => (vault?.available ? vault.load(
 function rawSettings() {
   const s = readSettings();
   // The read-only web build never signs in and must never use a token another KiVi
-  // left in this origin's storage (a shared host, a development server).
-  return globalThis.__KIVI_WEB__ ? { ...s, accounts: {} } : s;
+  // left in this origin's storage (a shared host, a development server). The origin may also
+  // be shared with other pages of the same account (github.io): only the schematic theme is
+  // read from storage; model sources, KiCad paths and the rest stay at their defaults.
+  return globalThis.__KIVI_WEB__ ? { accounts: {}, ...(s.schDark !== undefined && { schDark: s.schDark }) } : s;
 }
 function readSettings() {
   if (memory) return memory;

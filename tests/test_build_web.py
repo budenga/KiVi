@@ -1,5 +1,6 @@
 """The web build (tools/build_web.py --web): files, CSP, links, no secrets.   python3 -m unittest tests/test_build_web.py"""
 import json
+import os
 import re
 import subprocess
 import sys
@@ -55,6 +56,19 @@ class WebBuild(unittest.TestCase):
             if path.is_file() and path.suffix in (".html", ".js", ".css", ".json") and "vendor" not in path.parts:
                 text = path.read_text(errors="ignore")
                 self.assertIsNone(re.search(r"\b(gh[opusr]_[A-Za-z0-9]{20,}|glpat-[A-Za-z0-9_-]{20,})", text), f"{path.relative_to(OUT)}: token-like string")
+
+    def test_only_one_start_page_with_a_csp(self):
+        pages = sorted(str(p.relative_to(OUT)) for p in OUT.rglob("start.html"))
+        self.assertEqual(pages, ["start.html"], "a second copy would be served without the CSP")
+
+    def test_releases_link_follows_the_update_repo(self):
+        env = dict(os.environ, KIVI_UPDATE_REPO="someone/KiVi")
+        subprocess.run([sys.executable, str(ROOT / "tools" / "build_web.py"), "--web"], check=True, capture_output=True, env=env)
+        self.assertIn("github.com/someone/KiVi/releases", (OUT / "start.html").read_text())
+        self.assertNotIn("XyleMora/KiVi/releases", (OUT / "src" / "web" / "web.js").read_text())
+        bad = subprocess.run([sys.executable, str(ROOT / "tools" / "build_web.py"), "--web"], capture_output=True, env=dict(os.environ, KIVI_UPDATE_REPO='x"/y'))
+        self.assertNotEqual(bad.returncode, 0)
+        subprocess.run([sys.executable, str(ROOT / "tools" / "build_web.py"), "--web"], check=True, capture_output=True)
 
     def test_desktop_build_unchanged(self):
         subprocess.run([sys.executable, str(ROOT / "tools" / "build_web.py")], check=True, capture_output=True)
