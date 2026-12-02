@@ -2,8 +2,14 @@
 // thumbnail worker while it parses the board anyway) and matching/ranking over
 // those lists. Pure, no DOM: runs in the worker, under gjs/Node and in the page.
 
-/** Footprint properties that carry a manufacturer part number, best first. */
-const MPN_FIELDS = ["MPN", "Manufacturer_Part_Number", "Manufacturer Part Number", "PartNumber", "Part Number"];
+/** A property name without case, spaces, underscores, dots and dashes: "Manufacturer_Part_Number" = "manufacturer part number". */
+const norm = (name) => String(name).toLowerCase().replace(/[\s_.\-]/g, "");
+/** Footprint properties that carry a manufacturer part number, best first (compared with `norm`). */
+const MPN_FIELDS = ["mpn", "manufacturerpartnumber", "manufacturerpn", "mfrpartnumber", "mfrpn", "mfrno", "partnumber", "mp"];
+/** Other numbers a part is looked up by: distributors' (LCSC, JLC, Mouser, DigiKey) and alternates. Searchable, not shown. */
+const ALT_FIELDS = ["lcsc", "lcscpart", "lcscpartnumber", "jlc", "jlcpcb", "jlcpcbpartnumber", "mouser", "mouserpn", "mouserpartnumber", "digikey", "digikeypn", "digikeypartnumber", "mpnalt", "mpn2", "alternatempn"];
+/** Compare references "R2" < "R10" without a locale object per comparison (one collator is far cheaper). */
+const collator = new Intl.Collator(undefined, { numeric: true });
 
 /**
  * The searchable parts of a parsed board (pcb/model.js parsePcb): one compact
@@ -15,10 +21,14 @@ const MPN_FIELDS = ["MPN", "Manufacturer_Part_Number", "Manufacturer Part Number
 export function extractParts(pcb) {
   const out = [];
   for (const fp of pcb?.footprints ?? []) {
-    if (!fp.reference || fp.attrs?.includes("board_only")) continue;
-    let m = "";
-    for (const k of MPN_FIELDS) if (fp.properties?.[k]) { m = String(fp.properties[k]).trim(); break; }
-    out.push({ r: fp.reference, v: fp.value ?? "", f: fp.libId ?? "", m });
+    // Not a part: no reference, or a logo, a graphic with a "#" or "REF**" reference. A board-only footprint that
+    // carries a part number (a connector that is on the board but not in the schematic) is a real, bought part.
+    if (!fp.reference || /^#|^REF\*|^LOGO/i.test(fp.reference)) continue;
+    const props = new Map(Object.entries(fp.properties ?? {}).map(([k, v]) => [norm(k), String(v ?? "").trim()]));
+    const m = MPN_FIELDS.map((k) => props.get(k)).find(Boolean) ?? "";
+    if (fp.attrs?.includes("board_only") && !m) continue;
+    const x = ALT_FIELDS.map((k) => props.get(k)).filter((s) => s && s !== m).join(" ");
+    out.push({ r: fp.reference, v: fp.value ?? "", f: fp.libId ?? "", m, ...(x && { x }) });
   }
   return out;
 }
@@ -43,7 +53,7 @@ const REF_PREFIX = /^[a-z]+$/;
  */
 export function scorePart(part, ts) {
   if (!ts.length) return 0;
-  const r = part.r.toLowerCase(), v = part.v.toLowerCase(), m = (part.m ?? "").toLowerCase(), f = part.f.toLowerCase();
+  const r = part.r.toLowerCase(), v = part.v.toLowerCase(), m = (part.m ?? "").toLowerCase(), f = part.f.toLowerCase(), x = (part.x ?? "").toLowerCase();
   const name = f.includes(":") ? f.slice(f.indexOf(":") + 1) : f;
   let total = 0;
   for (const t of ts) {
@@ -55,7 +65,7 @@ export function scorePart(part, ts) {
     else if (REF_PREFIX.test(t) && t.length <= 2) s = 0; // one or two letters mean a reference prefix, never a substring of a name
     else if (r.startsWith(t)) s = 5;
     else if (m.startsWith(t) || v.startsWith(t)) s = 4;
-    else if (hasToken(m, t) || hasToken(v, t)) s = 3;
+    else if (hasToken(m, t) || hasToken(v, t) || (x && hasToken(x, t))) s = 3;
     else if (hasToken(name, t)) s = 2;
     else if (hasToken(f, t)) s = 1;
     if (!s) return 0;
@@ -83,7 +93,7 @@ export function chipsHtml(hit, base, esc) {
  * Search the indexed projects.
  * @param {{key: string}[]} projects  the projects to search (the gallery's, so only
  *   what the signed-in account and the local projects list; nothing else is read)
- * @param {Map<string, {r,v,f,m}[]>} index  parts per project key (`partsKey(p)` → parts)
+ * @param {Map<string, {r,v,f,m}[]>} index  parts per project key (`keyOf(project)` → parts)
  * @param {string} query
  * @param {(p: object) => string|null} keyOf  the index key of a project
  * @returns {{project: object, count: number, score: number, hits: object[]}[]}
@@ -102,7 +112,7 @@ export function searchProjects(projects, index, query, keyOf) {
       if (s) hits.push({ part, score: s });
     }
     if (!hits.length) continue;
-    hits.sort((a, b) => b.score - a.score || a.part.r.localeCompare(b.part.r, undefined, { numeric: true }));
+    hits.sort((a, b) => b.score - a.score || collator.compare(a.part.r, b.part.r));
     out.push({ project, count: hits.length, score: hits[0].score, hits: hits.map((h) => h.part) });
   }
   return out.sort((a, b) => b.score - a.score || b.count - a.count || String(a.project.name).localeCompare(String(b.project.name)));

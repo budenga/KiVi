@@ -316,6 +316,11 @@ export function clearAccountCaches() {
     localStorage.removeItem("kivi.projectIndex");
     localStorage.removeItem("kivi.kicadRepos");
     for (const k of Object.keys(sessionStorage)) if (k.startsWith("kivi.")) sessionStorage.removeItem(k);
+    // Part lists of private boards (references, values, MPNs) aren't kept for the next account.
+    // The thumbnails (kivi-thumbs, keyed by blob SHA) stay, as before: they are only used for
+    // boards the new account's own gallery lists.
+    window.dispatchEvent(new Event("kivi:account-caches-cleared")); // closes the open connection and empties the memory copy first
+    indexedDB.deleteDatabase("kivi-parts");
   } catch {
     // storage unavailable: nothing cached
   }

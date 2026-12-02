@@ -139,3 +139,7 @@
 .fab:hover { filter: brightness(1.08); }
 .project-grid { padding-bottom: 72px; } /* the last row stays clear of "+" */
 .checklist-badge.done { color: var(--accent); }
+
+/* Part search chips on a card: wrap, and cut a long value instead of running past the card. */
+.part-hits { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.part-hit { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
