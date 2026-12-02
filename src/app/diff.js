@@ -732,7 +732,6 @@ class DiffApp {
       const [a, b] = await Promise.all([this.bomSide("base", fl.bom.proBase ?? fl.bom.pro, cmp), this.bomSide("head", fl.bom.pro, cmp)]);
       if (this.cmp !== cmp) throw new Error("comparison changed");
       const res = { kind: "bom", diff: diffBom(a.parts, b.parts, { excludedA: a.excluded, excludedB: b.excluded }), home: new BBox().add(0, 0).add(100, 100), pro: fl.bom.pro };
-      res.diff.changes.sort((x, y) => refCompare(x.refs[0] ?? "", y.refs[0] ?? ""));
       this.cache.set(fl.path, res);
       return res;
     }
@@ -880,21 +879,21 @@ class DiffApp {
   async revealRef(ref) {
     const pro = this.res.pro;
     try {
-    for (const fl of this.cmp.files) {
-      if (fl.bom || !DIFFABLE.test(fl.path)) continue;
-      // Only this project's files (a root project's folder is the whole repository).
-      if ((await this.owningProject(fl.status === "removed" ? "base" : "head", fl.status === "removed" ? fl.previous : fl.path).catch(() => null)) !== pro) continue;
-      const res = await this.computeFile(fl);
-      // A multi-unit symbol is labelled U1A, U1B: the reference plus unit letters.
-      const same = (l) => l === ref || (l.startsWith(ref) && /^[A-Z]{1,2}$/.test(l.slice(ref.length)));
-      const i = res.diff.changes.findIndex((x) => (x.type === "symbol" || x.type === "footprint") && same(x.label));
-      if (i >= 0) {
-        await this.showFile(fl);
-        this.select(i, true);
-        return;
+      for (const fl of this.cmp.files) {
+        if (fl.bom || !DIFFABLE.test(fl.path)) continue;
+        // Only this project's files (a root project's folder is the whole repository).
+        if ((await this.owningProject(fl.status === "removed" ? "base" : "head", fl.status === "removed" ? fl.previous : fl.path).catch(() => null)) !== pro) continue;
+        const res = await this.computeFile(fl);
+        // A multi-unit symbol is labelled U1A, U1B: the reference plus unit letters.
+        const same = (l) => l === ref || (l.startsWith(ref) && /^[A-Z]{1,2}$/.test(l.slice(ref.length)));
+        const i = res.diff.changes.findIndex((x) => (x.type === "symbol" || x.type === "footprint") && same(x.label));
+        if (i >= 0) {
+          await this.showFile(fl);
+          this.select(i, true);
+          return;
+        }
       }
-    }
-    toast(`${ref} isn't among the changes in the schematic or board`, false);
+      toast(`${ref} isn't among the changes in the schematic or board`, false);
     } finally {
       this.busy(null);
     }
