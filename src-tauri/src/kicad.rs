@@ -46,6 +46,7 @@ fn version(program: &Path) -> Result<String, String> {
     let cli = program.with_file_name(format!("kicad-cli{EXE}"));
     let mut cmd = Command::new(&cli);
     cmd.arg("version").stdin(Stdio::null());
+    clean_env(&mut cmd); // the same environment allowlist as the checks: a program found by a path the page gave is run bare
     outside_appimage(&mut cmd);
     #[cfg(windows)]
     {
@@ -148,10 +149,104 @@ pub async fn kicad_inspect(path: String) -> Result<KicadInfo, String> {
     .map_err(|e| e.to_string())?
 }
 
+/// Where the linked KiCad is remembered: a file in the app's own config folder, written
+/// only by `kicad_link`. The program that kicad-cli, "Open in KiCad" and the fabrication
+/// export run is read from here, never taken from the page: the page's own settings
+/// (localStorage) only say what to show.
+fn link_file(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    use tauri::Manager;
+    Ok(app.path().app_config_dir().map_err(|e| e.to_string())?.join("linked-kicad.json"))
+}
+
+/// The linked KiCad's `kicad` program, checked again: it may have been uninstalled.
+fn linked_program(app: &tauri::AppHandle) -> Result<String, String> {
+    program_from(&link_file(app)?)
+}
+
+fn program_from(file: &Path) -> Result<String, String> {
+    const NONE: &str = "Link KiCad in Settings first (open Settings and press Save once)";
+    let text = std::fs::read_to_string(file).map_err(|_| NONE.to_string())?;
+    let v: Value = serde_json::from_str(&text).map_err(|_| NONE.to_string())?;
+    let program = v.get("program").and_then(Value::as_str).ok_or(NONE)?;
+    let found = find_program(Path::new(program)).ok_or("KiCad isn't there any more: link it again in Settings")?;
+    Ok(found.to_string_lossy().into_owned())
+}
+
+fn write_link(file: &Path, program: Option<&str>) -> Result<(), String> {
+    match program {
+        None => match std::fs::remove_file(file) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+            _ => Ok(()),
+        },
+        Some(p) => {
+            if let Some(dir) = file.parent() {
+                std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+            }
+            let tmp = file.with_extension("tmp");
+            std::fs::write(&tmp, serde_json::json!({ "program": p }).to_string()).map_err(|e| e.to_string())?;
+            std::fs::rename(&tmp, file).map_err(|e| e.to_string())
+        }
+    }
+}
+
+/// Link KiCad for good (Settings → Save): inspect `path` like `kicad_inspect`, and remember
+/// the program on this side. An empty path unlinks.
+#[tauri::command]
+pub async fn kicad_link(app: tauri::AppHandle, path: String) -> Result<Option<KicadInfo>, String> {
+    let file = link_file(&app)?;
+    if path.trim().is_empty() {
+        write_link(&file, None)?;
+        return Ok(None);
+    }
+    let info = kicad_inspect(path).await?;
+    write_link(&file, Some(&info.program))?;
+    Ok(Some(info))
+}
+
+/// What KiCad's global settings looked like, as a short text for the checks' report cache:
+/// the global symbol and footprint library tables and the settings file (name, size and
+/// change time). A report depends on them (a project that names a library from the global
+/// table), so a change makes the cached reports stale. The libraries' own files aren't
+/// covered, only the tables that say which ones there are.
+#[tauri::command]
+pub async fn kicad_context(app: tauri::AppHandle) -> Result<String, String> {
+    let program = linked_program(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let version = version(Path::new(&program))?;
+        let series = version.split('.').take(2).collect::<Vec<_>>().join(".");
+        Ok(library_stamp(&version, user_dirs(&series).map(|(config, _)| config).as_deref()))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn library_stamp(version: &str, config: Option<&Path>) -> String {
+    let mut out = version.to_string();
+    for name in ["sym-lib-table", "fp-lib-table", "kicad_common.json"] {
+        let meta = config.and_then(|c| std::fs::metadata(c.join(name)).ok());
+        let stamp = meta.map_or("-".to_string(), |m| {
+            let t = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
+            format!("{}:{t}", m.len())
+        });
+        out.push_str(&format!("|{name}={stamp}"));
+    }
+    out
+}
+
+/// Whether the app has a KiCad linked on its side (the page's own settings may predate that): its program, or None.
+#[tauri::command]
+pub fn kicad_linked(app: tauri::AppHandle) -> Option<String> {
+    linked_program(&app).ok()
+}
+
 /// Open a project (`.kicad_pro`) in the linked KiCad, without waiting for it.
 #[tauri::command]
-pub fn kicad_open(program: String, project: String) -> Result<(), String> {
-    let program = find_program(Path::new(&program)).ok_or("KiCad isn't there any more: link it again in Settings")?;
+pub fn kicad_open(app: tauri::AppHandle, project: String) -> Result<(), String> {
+    open_with(&linked_program(&app)?, project)
+}
+
+fn open_with(program: &str, project: String) -> Result<(), String> {
+    let program = find_program(Path::new(program)).ok_or("KiCad isn't there any more: link it again in Settings")?;
     let project = PathBuf::from(&project);
     if !project.is_file() || !project.extension().is_some_and(|x| x.eq_ignore_ascii_case("kicad_pro")) {
         return Err(format!("{}: not a KiCad project file", project.display()));
@@ -269,6 +364,9 @@ impl Scratch {
             if !seen.insert(f.path.to_lowercase()) {
                 return Err(format!("{}: listed twice (names differ only in case)", f.path));
             }
+            if let Some(value) = external_reference(&f.path, &f.text) {
+                return Err(format!("{}: refers to a file outside the project ({value}); only a project's own files are run through kicad-cli", f.path));
+            }
             let full = scratch.0.join(&rel);
             if let Some(parent) = full.parent() {
                 std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -277,6 +375,51 @@ impl Scratch {
         }
         Ok(scratch)
     }
+}
+
+/// A file reference inside a design file that leads out of the project: a sheet file or 3D model or library
+/// path that is absolute, climbs with `..`, or expands an environment variable. kicad-cli follows such a
+/// reference on this computer (an untrusted pull request could make it plot a private design of the user's
+/// into a PDF or report), so a project that has one isn't run. KiCad's own library variables
+/// (`${KICAD8_3DMODEL_DIR}`) and `${KIPRJMOD}` are fine.
+pub(crate) fn external_reference(path: &str, text: &str) -> Option<String> {
+    let lower = path.to_ascii_lowercase();
+    let design = lower.ends_with(".kicad_sch") || lower.ends_with(".kicad_pcb") || lower.ends_with("sym-lib-table") || lower.ends_with("fp-lib-table");
+    if !design {
+        return None;
+    }
+    // The quoted string that follows each of these (a sheet's file, a library's uri, a 3D model).
+    for key in ["\"Sheetfile\"", "\"Sheet file\"", "(uri ", "(model ", "(file "] {
+        let mut rest = text;
+        while let Some(i) = rest.find(key) {
+            rest = &rest[i + key.len()..];
+            let after = rest.trim_start();
+            let Some(inner) = after.strip_prefix('"') else { continue };
+            let Some(end) = inner.find('"') else { break };
+            let value = &inner[..end];
+            if reaches_outside(value) {
+                return Some(value.chars().take(120).collect());
+            }
+        }
+    }
+    None
+}
+
+fn reaches_outside(value: &str) -> bool {
+    let v = value.trim();
+    if v.is_empty() {
+        return false;
+    }
+    if let Some(var) = v.strip_prefix("${") {
+        let name = var.split('}').next().unwrap_or("");
+        // KiCad's own variables and the project folder; any other variable is the environment's word.
+        if !(name == "KIPRJMOD" || name.starts_with("KICAD")) {
+            return true;
+        }
+        return v.split(['/', '\\']).any(|s| s == "..");
+    }
+    let drive = v.len() >= 2 && v.as_bytes()[1] == b':';
+    v.starts_with('/') || v.starts_with('\\') || v.starts_with('~') || drive || v.contains("${") || v.split(['/', '\\']).any(|s| s == "..")
 }
 
 /// Remove `kivi-cli-*` folders older than a day (left by a run that was killed).
@@ -305,8 +448,8 @@ impl Drop for Scratch {
 fn cli_of(program: &str) -> Result<PathBuf, String> {
     let program = find_program(Path::new(program)).ok_or("KiCad isn't there any more: link it again in Settings")?;
     let cli = program.with_file_name(format!("kicad-cli{EXE}"));
-    // The program comes from the page (Settings → KiCad is kept in the page's storage, as for
-    // kicad_open); at least it must be KiCad's own kicad-cli next to a `kicad` program.
+    // `program` is the one remembered by kicad_link, not a page's word; still, it must be
+    // KiCad's own kicad-cli next to a `kicad` program.
     if !cli.is_file() {
         return Err("kicad-cli isn't next to the linked KiCad: link it again in Settings".into());
     }
@@ -371,7 +514,12 @@ fn run_cli(cli: &Path, args: &[&str], cwd: &Path, timeout: std::time::Duration) 
 /// only, written to a temporary folder that is deleted afterwards); `target` is the
 /// schematic (erc) or board (drc) to check, one of `files`.
 #[tauri::command]
-pub async fn kicad_check(program: String, files: Vec<ProjectFile>, kind: String, target: String) -> Result<String, String> {
+pub async fn kicad_check(app: tauri::AppHandle, files: Vec<ProjectFile>, kind: String, target: String) -> Result<String, String> {
+    let program = linked_program(&app)?;
+    check_with(program, files, kind, target).await
+}
+
+async fn check_with(program: String, files: Vec<ProjectFile>, kind: String, target: String) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let ext = match kind.as_str() {
             "erc" => "kicad_sch",
@@ -419,6 +567,27 @@ pub struct OutputFile {
     path: String,
     size: u64,
     text: Option<String>,
+    /// CRC-32 (hex) of the file without the lines that change on every run (date, KiCad version):
+    /// two plots of the same board hash the same, so a Gerber that differs really differs.
+    hash: String,
+}
+
+/// Lines of a plot that name the run, not the design.
+fn is_run_line(line: &[u8]) -> bool {
+    let s = String::from_utf8_lossy(line);
+    // Net, component and pin attributes (TO.N, TO.C, TO.P): renaming a net or re-annotating a part isn't new artwork.
+    s.contains("TO.N,") || s.contains("TO.C,") || s.contains("TO.P,") || s.contains("CreationDate") || s.contains("GenerationSoftware") || s.contains("Created by") || s.starts_with("; DRILL file") || s.contains("TF.ProjectId")
+}
+
+fn content_hash(data: &[u8]) -> String {
+    let mut crc = 0;
+    for line in data.split(|b| *b == b'\n') {
+        if !is_run_line(line) {
+            crc = crc32(line, crc);
+            crc = crc32(b"\n", crc);
+        }
+    }
+    format!("{crc:08x}")
 }
 
 /// Copper layers the board file names (`In1.Cu` …), for a plot with no stored settings.
@@ -445,8 +614,9 @@ fn has_files(dir: &Path) -> bool {
 
 /// Gerbers (the board's stored plot settings, else outer and inner copper, paste, silk, mask and the outline)
 /// and the Excellon drill file (with its map when `map`) and the position file, into `out/…` of the scratch folder.
-fn fab_core(cli: &Path, work: &Scratch, pcb: &str, map: bool) -> Result<(), String> {
+fn fab_core(cli: &Path, work: &Scratch, pcb: &str, map: bool) -> Result<Vec<String>, String> {
     let dir = work.dir();
+    let mut notes = Vec::new();
     for d in ["out/gerbers", "out/drill", "out/assembly"] {
         std::fs::create_dir_all(dir.join(d)).map_err(|e| e.to_string())?;
     }
@@ -460,6 +630,17 @@ fn fab_core(cli: &Path, work: &Scratch, pcb: &str, map: bool) -> Result<(), Stri
         let list = layers.join(",");
         run_cli(cli, &["pcb", "export", "gerbers", "--layers", &list, "-o", "out/gerbers/", pcb], dir, CLI_TIMEOUT)?;
     }
+    // Plot settings that list only some layers are the board's own choice, but a package without the board outline
+    // can't be made into a board: the outline is added, and what else is missing is said.
+    let names: Vec<String> = walk_files(&dir.join("out/gerbers")).into_iter().map(|(n, _)| n.to_ascii_lowercase()).collect();
+    if !names.iter().any(|n| n.contains("edge_cuts") || n.ends_with(".gm1") || n.ends_with(".gko")) {
+        if run_cli(cli, &["pcb", "export", "gerbers", "--layers", "Edge.Cuts", "-o", "out/gerbers/", pcb], dir, CLI_TIMEOUT).is_ok() {
+            notes.push("The board's plot settings leave out the board outline (Edge.Cuts): it was added".into());
+        }
+    }
+    if !names.iter().any(|n| n.contains("mask") || n.ends_with(".gts") || n.ends_with(".gbs")) {
+        notes.push("The board's plot settings have no solder mask layers: the package has none (set them in KiCad's Plot dialog)".into());
+    }
     let mut drill = vec!["pcb", "export", "drill", "--format", "excellon", "-o", "out/drill/"];
     if map {
         drill.extend(["--generate-map", "--map-format", "pdf"]);
@@ -467,7 +648,18 @@ fn fab_core(cli: &Path, work: &Scratch, pcb: &str, map: bool) -> Result<(), Stri
     drill.push(pcb);
     run_cli(cli, &drill, dir, CLI_TIMEOUT)?;
     run_cli(cli, &["pcb", "export", "pos", "--format", "csv", "--units", "mm", "--side", "both", "-o", "out/assembly/positions.csv", pcb], dir, CLI_TIMEOUT)?;
-    Ok(())
+    Ok(notes)
+}
+
+/// kicad-cli exits 0 when a 3D model file isn't there and leaves the part out of the STEP: say so.
+/// (Only the project's design files are sent, so models under the project folder aren't available.)
+fn missing_models(log: &str) -> Option<String> {
+    let missing: Vec<&str> = log.lines().filter(|l| l.contains("Could not add 3D model")).collect();
+    if missing.is_empty() {
+        return None;
+    }
+    let first = missing[0].split("File not found:").nth(1).unwrap_or("").trim();
+    Some(format!("STEP model: {} 3D model file{} not found and left out{}", missing.len(), if missing.len() == 1 { " was" } else { "s were" }, if first.is_empty() { String::new() } else { format!(" (for example {first})") }))
 }
 
 /// Every file under `root`, as ("a/b.ext", path), sorted.
@@ -493,7 +685,12 @@ fn walk_files(root: &Path) -> Vec<(String, PathBuf)> {
 
 /// The fab outputs the diff compares: Gerber layer names and sizes, the drill file and the positions (text).
 #[tauri::command]
-pub async fn kicad_fab_outputs(program: String, files: Vec<ProjectFile>, pcb: String) -> Result<Vec<OutputFile>, String> {
+pub async fn kicad_fab_outputs(app: tauri::AppHandle, files: Vec<ProjectFile>, pcb: String) -> Result<Vec<OutputFile>, String> {
+    let program = linked_program(&app)?;
+    fab_outputs_with(program, files, pcb).await
+}
+
+async fn fab_outputs_with(program: String, files: Vec<ProjectFile>, pcb: String) -> Result<Vec<OutputFile>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let (pcb_rel, _) = check_export_args(&files, &pcb, &None)?;
         let cli = cli_of(&program)?;
@@ -505,7 +702,9 @@ pub async fn kicad_fab_outputs(program: String, files: Vec<ProjectFile>, pcb: St
             .map(|(path, full)| {
                 let size = std::fs::metadata(&full).map(|m| m.len()).unwrap_or(0);
                 let text = (path.ends_with(".drl") || path.ends_with(".csv")) && size <= 4_000_000;
-                OutputFile { path, size, text: text.then(|| std::fs::read_to_string(&full).unwrap_or_default()) }
+                let data = std::fs::read(&full).unwrap_or_default();
+                let hash = content_hash(&data);
+                OutputFile { path, size, text: text.then(|| String::from_utf8(data).unwrap_or_default()), hash }
             })
             .collect())
     })
@@ -521,7 +720,6 @@ pub async fn kicad_fab_outputs(program: String, files: Vec<ProjectFile>, pcb: St
 #[allow(clippy::too_many_arguments)]
 pub async fn kicad_export(
     app: tauri::AppHandle,
-    program: String,
     files: Vec<ProjectFile>,
     pcb: String,
     sch: Option<String>,
@@ -530,6 +728,7 @@ pub async fn kicad_export(
     default_name: String,
 ) -> Result<Option<ExportSummary>, String> {
     use tauri_plugin_dialog::DialogExt;
+    let program = linked_program(&app)?;
     tauri::async_runtime::spawn_blocking(move || {
         let name: String = default_name.chars().filter(|c| !c.is_control() && !"/\\:*?\"<>|".contains(*c)).collect();
         let name = if name.to_ascii_lowercase().ends_with(".zip") { name } else { format!("{name}.zip") };
@@ -551,7 +750,7 @@ fn check_export_args(files: &[ProjectFile], pcb: &str, sch: &Option<String>) -> 
         return Err(format!("{pcb}: not a .kicad_pcb file of this project"));
     }
     // The package is made in `out/` of the scratch folder: a project file there would end up in it.
-    if files.iter().any(|f| f.path.starts_with("out/")) {
+    if files.iter().any(|f| f.path.to_ascii_lowercase().starts_with("out/")) {
         return Err("A project file under out/ would be mixed into the package: rename that folder".into());
     }
     let sch_rel = match sch {
@@ -583,7 +782,7 @@ fn export_to(program: &str, files: &[ProjectFile], pcb: &str, sch: Option<&str>,
     let cli = cli_of(program)?;
     let work = Scratch::with_files(files)?;
     let mut warnings = Vec::new();
-    fab_core(&cli, &work, &pcb_rel.to_string_lossy(), true)?;
+    warnings.extend(fab_core(&cli, &work, &pcb_rel.to_string_lossy(), true)?);
     let dir = work.dir();
     if let Some(csv) = bom_csv {
         std::fs::write(dir.join("out/assembly/bom.csv"), csv).map_err(|e| e.to_string())?;
@@ -600,6 +799,8 @@ fn export_to(program: &str, files: &[ProjectFile], pcb: &str, sch: Option<&str>,
         let target = format!("out/3d/{name}.step");
         if let Err(e) = run_cli(&cli, &["pcb", "export", "step", "--force", "--subst-models", "-o", &target, &pcb_rel.to_string_lossy()], dir, STEP_TIMEOUT) {
             warnings.push(format!("STEP model: {e}"));
+        } else if let Some(w) = missing_models(&std::fs::read_to_string(dir.join(".kicad-cli.log")).unwrap_or_default()) {
+            warnings.push(w);
         }
     }
     let entries = walk_files(&dir.join("out"));
@@ -812,11 +1013,78 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn the_linked_program_is_read_from_the_link_file_only() {
+        let prefix = fake_install("link");
+        let file = prefix.join("cfg/linked-kicad.json");
+        assert!(program_from(&file).unwrap_err().contains("Link KiCad"));
+        write_link(&file, Some(&prefix.join("bin/kicad").to_string_lossy())).unwrap();
+        assert_eq!(program_from(&file).unwrap(), prefix.join("bin/kicad").to_string_lossy());
+        // a file that points nowhere, or isn't ours, is refused
+        std::fs::write(&file, r#"{"program":"/nonexistent/kicad"}"#).unwrap();
+        assert!(program_from(&file).unwrap_err().contains("isn't there"));
+        std::fs::write(&file, "garbage").unwrap();
+        assert!(program_from(&file).unwrap_err().contains("Link KiCad"));
+        write_link(&file, None).unwrap();
+        write_link(&file, None).unwrap(); // unlinking twice is fine
+        assert!(program_from(&file).is_err());
+        std::fs::remove_dir_all(prefix).unwrap();
+    }
+
+    #[test]
+    fn the_library_stamp_follows_the_global_tables() {
+        let dir = temp("stamp");
+        let none = library_stamp("10.0.6", Some(&dir));
+        assert_eq!(none, "10.0.6|sym-lib-table=-|fp-lib-table=-|kicad_common.json=-");
+        std::fs::write(dir.join("sym-lib-table"), "(sym_lib_table)").unwrap();
+        let one = library_stamp("10.0.6", Some(&dir));
+        assert_ne!(one, none);
+        std::fs::write(dir.join("sym-lib-table"), "(sym_lib_table (lib))").unwrap();
+        assert_ne!(library_stamp("10.0.6", Some(&dir)), one); // a different size
+        assert_eq!(library_stamp("10.0.6", None), none);
+        assert_ne!(library_stamp("10.0.7", None), none);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_content_hash_ignores_the_run_but_not_the_design() {
+        let a = b"%TF.GenerationSoftware,KiCad,Pcbnew,10.0.1*%\n%TF.CreationDate,2026-12-02T08:13:35+00:00*%\nG04 Created by KiCad (PCBNEW 10.0.1) date 2026-12-02 08:13:35*\nX1Y1D02*\n";
+        let b = b"%TF.GenerationSoftware,KiCad,Pcbnew,10.0.1*%\n%TF.CreationDate,2027-01-01T00:00:00+00:00*%\nG04 Created by KiCad (PCBNEW 10.0.1) date 2027-01-01 00:00:00*\nX1Y1D02*\n";
+        let c = b"%TF.GenerationSoftware,KiCad,Pcbnew,10.0.1*%\n%TF.CreationDate,2026-12-02T08:13:35+00:00*%\nG04 Created by KiCad (PCBNEW 10.0.1) date 2026-12-02 08:13:35*\nX2Y1D02*\n";
+        assert_eq!(content_hash(a), content_hash(b));
+        assert_ne!(content_hash(a), content_hash(c));
+        let n1 = b"G04 #@! TO.N,/LC*\nX1Y1D02*\n%TO.C,R1,1*%\n";
+        let n2 = b"G04 #@! TO.N,/LC_RENAMED*\nX1Y1D02*\n%TO.C,R9,1*%\n";
+        assert_eq!(content_hash(n1), content_hash(n2), "net and part names aren't artwork");
+        assert_eq!(missing_models("x\nCould not add 3D model for J7. File not found: ${KIPRJMOD}/a.STEP\ny").unwrap().contains("1 3D model file was not found"), true);
+        assert!(missing_models("all fine").is_none());
+        assert_eq!(content_hash(b"; DRILL file KiCad 10.0.1 date 2026-12-02T08:13:32\nT1C0.3\n"), content_hash(b"; DRILL file KiCad 10.0.9 date 2030-01-01T00:00:00\nT1C0.3\n"));
+    }
+
+    #[test]
+    fn references_that_leave_the_project_are_refused() {
+        let sch = |v: &str| format!("(kicad_sch (sheet (property \"Sheetfile\" \"{v}\")))");
+        for bad in ["/Users/me/other/secret.kicad_sch", "../other/x.kicad_sch", "sub/../../x.kicad_sch", "C:/x.kicad_sch", "${HOME}/x.kicad_sch", "~/x.kicad_sch", "${KIPRJMOD}/../x.kicad_sch"] {
+            assert!(external_reference("a.kicad_sch", &sch(bad)).is_some(), "{bad}");
+        }
+        for ok in ["power.kicad_sch", "sheets/usb.kicad_sch", "${KIPRJMOD}/usb.kicad_sch"] {
+            assert!(external_reference("a.kicad_sch", &sch(ok)).is_none(), "{ok}");
+        }
+        assert!(external_reference("b.kicad_pcb", "(footprint (model \"/etc/x.step\"))").is_some());
+        assert!(external_reference("b.kicad_pcb", "(footprint (model \"${KICAD10_3DMODEL_DIR}/Resistor_SMD.3dshapes/R.step\"))").is_none());
+        assert!(external_reference("fp-lib-table", "(fp_lib_table (lib (name x)(uri \"${HOME}/lib.pretty\")))").is_some());
+        assert!(external_reference("fp-lib-table", "(fp_lib_table (lib (name x)(uri \"${KICAD10_FOOTPRINT_DIR}/Resistor_SMD.pretty\")))").is_none());
+        assert!(external_reference("notes.txt", "(model \"/etc/x\")").is_none(), "only design files are read");
+        let err = Scratch::with_files(&[ProjectFile { path: "a.kicad_sch".into(), text: sch("/Users/x/y.kicad_sch") }]).err().unwrap();
+        assert!(err.contains("outside the project"), "{err}");
+    }
+
     #[test]
     fn open_refuses_anything_but_a_project_file() {
         let dir = temp("open");
         std::fs::write(dir.join("board.kicad_pcb"), "").unwrap();
-        assert!(kicad_open(dir.join("missing/kicad").to_string_lossy().into(), dir.join("board.kicad_pcb").to_string_lossy().into()).is_err());
+        assert!(open_with(&dir.join("missing/kicad").to_string_lossy(), dir.join("board.kicad_pcb").to_string_lossy().into()).is_err());
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -825,7 +1093,7 @@ mod tests {
     fn open_refuses_a_board_file_with_a_real_program() {
         let prefix = fake_install("open-board");
         std::fs::write(prefix.join("board.kicad_pcb"), "").unwrap();
-        let err = kicad_open(prefix.join("bin/kicad").to_string_lossy().into(), prefix.join("board.kicad_pcb").to_string_lossy().into()).unwrap_err();
+        let err = open_with(&prefix.join("bin/kicad").to_string_lossy(), prefix.join("board.kicad_pcb").to_string_lossy().into()).unwrap_err();
         assert!(err.contains("not a KiCad project file"), "{err}");
         std::fs::remove_dir_all(prefix).unwrap();
     }
@@ -938,7 +1206,7 @@ mod tests {
     #[test]
     fn check_refuses_other_files_and_kinds() {
         let files = || vec![ProjectFile { path: "a.kicad_sch".into(), text: "".into() }];
-        let run = |kind: &str, target: &str| tauri::async_runtime::block_on(kicad_check("/nonexistent".into(), files(), kind.into(), target.into()));
+        let run = |kind: &str, target: &str| tauri::async_runtime::block_on(check_with("/nonexistent".into(), files(), kind.into(), target.into()));
         assert!(run("lint", "a.kicad_sch").unwrap_err().contains("Unknown check"));
         assert!(run("drc", "a.kicad_sch").unwrap_err().contains("not a .kicad_pcb"));
         assert!(run("erc", "../a.kicad_sch").is_err());
@@ -954,9 +1222,9 @@ mod tests {
         let demo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/kicad-demos/pic_programmer");
         let read = |n: &str| ProjectFile { path: n.into(), text: std::fs::read_to_string(demo.join(n)).unwrap() };
         let files = || vec![read("pic_programmer.kicad_pro"), read("pic_programmer.kicad_sch"), read("pic_programmer.kicad_pcb")];
-        let erc = tauri::async_runtime::block_on(kicad_check(kicad.clone(), files(), "erc".into(), "pic_programmer.kicad_sch".into())).unwrap();
+        let erc = tauri::async_runtime::block_on(check_with(kicad.clone(), files(), "erc".into(), "pic_programmer.kicad_sch".into())).unwrap();
         assert!(serde_json::from_str::<Value>(&erc).unwrap()["sheets"].is_array());
-        let drc = tauri::async_runtime::block_on(kicad_check(kicad, files(), "drc".into(), "pic_programmer.kicad_pcb".into())).unwrap();
+        let drc = tauri::async_runtime::block_on(check_with(kicad, files(), "drc".into(), "pic_programmer.kicad_pcb".into())).unwrap();
         assert!(serde_json::from_str::<Value>(&drc).unwrap()["violations"].is_array());
     }
 
@@ -1059,11 +1327,19 @@ mod tests {
             assert!(names.contains(&want), "{want} in {names:?}");
         }
         assert!(names.iter().any(|n| n.starts_with("gerbers/") && n.ends_with(".gtl")));
-        assert!(sum.warnings.is_empty(), "{:?}", sum.warnings);
+        // pic_programmer's own plot settings have only copper and a courtyard: the outline is added, the mask is reported missing.
+        assert!(sum.warnings.iter().any(|w| w.contains("Edge.Cuts")) && sum.warnings.iter().any(|w| w.contains("solder mask")), "{:?}", sum.warnings);
+        assert!(sum.files.iter().any(|f| f.path.to_ascii_lowercase().contains("edge_cuts")), "{:?}", sum.files.iter().map(|f| &f.path).collect::<Vec<_>>());
         if let Ok(out) = Command::new("unzip").arg("-t").arg(&dest).output() {
             assert!(out.status.success());
         }
-        let outputs = tauri::async_runtime::block_on(kicad_fab_outputs(kicad, files(), "pic_programmer.kicad_pcb".into())).unwrap();
+        let outputs = tauri::async_runtime::block_on(fab_outputs_with(kicad.clone(), files(), "pic_programmer.kicad_pcb".into())).unwrap();
+        // Plotting again later (another date in the header) gives the same hashes.
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        let again = tauri::async_runtime::block_on(fab_outputs_with(kicad, files(), "pic_programmer.kicad_pcb".into())).unwrap();
+        let hashes = |v: &[OutputFile]| v.iter().map(|o| (o.path.clone(), o.hash.clone())).collect::<Vec<_>>();
+        assert!(outputs.iter().any(|o| o.path.starts_with("gerbers/") && !o.hash.is_empty()));
+        assert_eq!(hashes(&outputs), hashes(&again));
         assert!(outputs.iter().any(|o| o.path == "assembly/positions.csv" && o.text.as_deref().is_some_and(|t| t.starts_with("Ref,Val"))));
         assert!(outputs.iter().all(|o| !o.path.ends_with(".pdf")), "no map in the diff outputs");
         std::fs::remove_dir_all(dir).unwrap();
@@ -1085,6 +1361,6 @@ mod tests {
     #[ignore]
     fn opens_installed_kicad() {
         let project = std::env::var("KIVI_TEST_PROJECT").expect("KIVI_TEST_PROJECT");
-        kicad_open("/usr/bin/kicad".into(), project).unwrap();
+        open_with("/usr/bin/kicad", project).unwrap();
     }
 }

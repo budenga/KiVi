@@ -92,4 +92,28 @@ check(d.summary.added === 1 && d.summary.fixed === 1, "same type in another grou
 }
 
 print(failures ? `${failures} failed` : "all passed");
+
+// KiCad 9/10 marks an excluded item with `excluded: true` and keeps its severity; ERC positions of KiCad 10 are mm/100;
+// a rule set to "ignore" makes its violations vanish (silenced, not fixed); equal-looking violations pair by object uuid.
+{
+  const rep = (violations, extra = {}) => ({ kicad_version: "10.0.1", violations, unconnected_items: [], schematic_parity: [], ...extra });
+  const vio = (o = {}) => ({ type: "via_dangling", severity: "warning", description: "Via is not connected", items: [{ description: "Via [GND] on F.Cu - B.Cu", pos: { x: 10, y: 10 }, uuid: "u1" }], ...o });
+  const live = parseReport(rep([vio()]), "drc");
+  const excl = parseReport(rep([vio({ excluded: true })]), "drc");
+  check(excl[0].severity === "exclusion", "excluded: true reads as an exclusion");
+  let r = diffChecks(live, excl);
+  check(r.summary.added === 0 && r.summary.fixed === 1, "excluding a violation is a fix, not a new one");
+  r = diffChecks(excl, live);
+  check(r.summary.added === 1, "removing an exclusion makes it new");
+  const erc = parseReport({ kicad_version: "10.0.1", sheets: [{ path: "/", violations: [{ type: "pin_not_connected", severity: "error", description: "x", items: [{ description: "Symbol R1 Pin 1", pos: { x: 0.5969, y: 0.3937 } }] }] }] }, "erc");
+  check(Math.abs(erc[0].items[0].x - 59.69) < 1e-9, "KiCad 10 ERC positions are scaled to mm");
+  const erc9 = parseReport({ kicad_version: "9.0.2", sheets: [{ path: "/", violations: [{ type: "t", severity: "error", description: "x", items: [{ description: "d", pos: { x: 5, y: 6 } }] }] }] }, "erc");
+  check(erc9[0].items[0].x === 5, "other versions are left as they are");
+  const gone = diffChecks(parseReport(rep([vio()]), "drc"), Object.assign([], { ignored: new Set(["via_dangling"]) }));
+  check(gone.summary.fixed === 0, "a violation of an ignored rule isn't fixed");
+  const two = (a, b) => [vio({ items: [{ description: "Via [GND]", pos: { x: 10, y: 10 }, uuid: a }] }), vio({ items: [{ description: "Via [GND]", pos: { x: 80, y: 40 }, uuid: b }] })];
+  r = diffChecks(parseReport(rep([two("a", "b")[0]]), "drc"), parseReport(rep(two("a", "b")), "drc"));
+  check(r.added.length === 1 && r.added[0].items[0].uuid === "b", "the new one of two look-alikes is the one on the new object");
+}
+
 finish(failures);

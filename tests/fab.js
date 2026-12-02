@@ -42,6 +42,12 @@ check(d.changes.every((c) => c.type === "fab") && d.summary.added + d.summary.mo
 const mk = (o = {}) => ({ layers: ["F_Cu", "B_Cu"], drill: [], pos: [{ ref: "R1", value: "1k", package: "R_0603", x: 10, y: 10, rot: 0, side: "top" }, { ref: "R2", value: "1k", package: "R_0603", x: 20, y: 10, rot: 90, side: "top" }], outline: { w: 50, h: 40 }, ...o });
 d = diffFab(mk(), mk({ layers: ["F_Cu", "In1_Cu", "B_Cu"], outline: { w: 50, h: 45 } }));
 check(d.changes.length === 2 && d.changes.some((c) => c.label === "Layer In1_Cu" && c.kind === "added") && d.changes.some((c) => c.label === "Board outline" && /50 mm × 40 mm → 50 mm × 45 mm/.test(c.detail)), "layer added and outline resized");
+d = diffFab(mk({ hashes: { F_Cu: "aa", B_Cu: "bb" } }), mk({ hashes: { F_Cu: "aa", B_Cu: "cc" } }));
+check(d.changes.length === 1 && d.changes[0].label === "Layer B_Cu" && d.changes[0].kind === "modified", "a layer whose plot hash differs is modified");
+d = diffFab(mk({ hashes: { F_Cu: "aa" } }), mk());
+check(d.changes.length === 0, "no hash on a side: no claim");
+const so = summariseOutputs([{ path: "gerbers/p-F_Cu.gbr", size: 1, text: null, hash: "01ab" }, { path: "gerbers/p-B_Cu.gbr", size: 1, text: null }], { name: "p" });
+check(so.hashes.F_Cu === "01ab" && !("B_Cu" in so.hashes), "summary keeps the hashes it was given");
 d = diffFab(mk(), mk({ layers: ["F_Cu"] }));
 check(d.changes.length === 1 && d.changes[0].kind === "removed", "layer removed");
 d = diffFab(mk(), mk({ pos: [{ ref: "R1", value: "1k", package: "R_0603", x: 10.005, y: 10, rot: 0.005, side: "top" }, { ref: "R3", value: "2k", package: "R_0603", x: 1, y: 1, rot: 0, side: "bottom" }] }));
@@ -61,4 +67,15 @@ const files = await collectProjectFiles(src, "hw");
 check(files.map((f) => f.path).sort().join() === "a.kicad_pcb,a.kicad_pro,a.kicad_sch,fp-lib-table,sub/b.kicad_sch" && files[0].text.startsWith("T:hw/"), "project files, relative to the project folder, design files only");
 
 print(failures ? `${failures} failed` : "all passed");
+// Protel inner layers (.g1…) are layers; the job file is not. A drill file's hash catches a moved hole.
+{
+  const so = summariseOutputs([{ path: "gerbers/p-In1_Cu.g1", size: 1, text: null, hash: "aa" }, { path: "gerbers/p-F_Cu.gtl", size: 1, text: null, hash: "bb" }, { path: "gerbers/p-job.gbrjob", size: 1, text: null }, { path: "drill/p.drl", size: 1, text: "M48\n", hash: "d1" }], { name: "p" });
+  check(so.layers.join() === "F_Cu,In1_Cu", `inner layers count: ${so.layers}`);
+  const so2 = summariseOutputs([{ path: "drill/p.drl", size: 1, text: "M48\n", hash: "d2" }], { name: "p" });
+  const d = diffFab({ ...so, layers: [], hashes: {} }, { ...so2, layers: [], hashes: {} });
+  check(d.changes.length === 1 && d.changes[0].label === "Drill file", "a drill file that differs with the same tool counts is a change");
+  const pos = (x) => [{ ref: "TP1", value: "", package: "", x, y: 1, rot: 0, side: "top" }, { ref: "TP1", value: "", package: "", x: 5, y: 5, rot: 0, side: "top" }];
+  check(diffFab({ layers: [], drill: [], pos: pos(1), outline: null }, { layers: [], drill: [], pos: pos(9), outline: null }).changes.length === 1, "a duplicated reference still shows a move");
+}
+
 finish(failures);

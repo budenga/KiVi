@@ -21,7 +21,7 @@ import { SOURCING_SETTINGS_HTML, bindSourcingSettings } from "./sourcing.js";
 import { buildCustomApps, clientIdLooksOdd, normaliseSlug, privateAppNote } from "./signin-app.js";
 import { ICONS } from "./icons.js";
 import { checkNow, initUpdates, openUpdateDialog, updateState } from "./updates.js";
-import { appInstallUrl, chooseForge, inspectKicad, OPEN_SETTINGS_HINT, pickFolder, signInApp, signInTo, signOut as signOutOf, switchAccount } from "./tauri.js";
+import { appInstallUrl, chooseForge, inspectKicad, linkKicad, migrateKicadLink, OPEN_SETTINGS_HINT, pickFolder, signInApp, signInTo, signOut as signOutOf, switchAccount } from "./tauri.js";
 
 // Where KiCad usually is, as the path box's example and the folder picker's start.
 const KICAD_HINT = /Windows/.test(navigator.userAgent)
@@ -111,6 +111,7 @@ function accountMenu(face, sections, footer, dot = "") {
  * @returns {{renderAccount(): Promise<void>, signIn(): Promise<void>}}
  */
 export function initHeader({ homeLinks = true, onAccountChange = () => location.reload() } = {}) {
+  migrateKicadLink(); // a KiCad linked by an earlier version: handed to the app once
   const actions = $(".top-actions");
   if (homeLinks) {
     const nav = document.createElement("nav");
@@ -277,6 +278,10 @@ export function initHeader({ homeLinks = true, onAccountChange = () => location.
     if (kicad === undefined) toast("KiCad wasn't linked: that path isn't a KiCad installation", true);
     const { modelBase, kicad: oldKicad, ...rest } = settings(); // modelBase: replaced by modelSources
     const linked = kicad === undefined ? oldKicad : kicad;
+    // Rust remembers the program it will run (kicad-cli, Open in KiCad); the page's copy only displays it.
+    // Saved again each time (also for a KiCad linked before this existed); a path that no longer
+    // inspects keeps the old link.
+    if (kicad !== undefined) await linkKicad(kicad?.program ?? "").catch((e) => toast(`Couldn't link KiCad: ${e.message ?? e}`, true));
     const customApps = readApps() ?? settings().customApps ?? {};
     for (const f of FORGES) {
       const id = customApps[f.id]?.clientId;

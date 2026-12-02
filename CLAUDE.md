@@ -594,7 +594,24 @@ here; the user decides). The web pages are the desktop pages without `window.__T
 
 ## ERC/DRC checks
 
-- `kicad.rs` `kicad_check(program, files, kind, target)`: the page hands over the
+- KiCad 9/10 reports mark an excluded item with `excluded: true` (severity kept), ERC positions
+  of KiCad 10 are mm/100 (scaled ×100 for `kicad_version` 10.x only; unverified for others), items
+  carry their `uuid` (look-alikes pair by it), `ignored_checks` types count as silenced when a
+  violation of one vanishes. `Scratch::with_files` refuses a project whose design files point out
+  of the folder (`external_reference`: absolute, `..`, `${HOME}`… in Sheetfile, `(uri`, `(model`),
+  since kicad-cli would follow them on this computer; `${KIPRJMOD}` and `${KICAD*}` are fine.
+  `kicad_linked` + `migrateKicadLink` (tauri.js, called by `initHeader`) hand a KiCad linked
+  by an earlier version to the app once. `kicad_inspect` still runs `kicad-cli version` on a
+  path the page gives (with the environment allowlist): the page can still *choose* what to
+  link; what the link file protects against is a program swapped in the page's settings later.
+- Report cache key (cache.js): KiCad's version plus `kicad_context` (name, size and change
+  time of the global `sym-lib-table`, `fp-lib-table` and `kicad_common.json`), so changing
+  the global tables drops stale reports; the library files' own contents aren't covered.
+- `kicad.rs` `kicad_check(files, kind, target)`: the program is **not** taken from the page:
+  `kicad_link` (Settings → Save, via `linkKicad` in tauri.js) writes it to
+  `linked-kicad.json` in the app's config folder and `kicad_check`, `kicad_open` (and the
+  fab commands) read it from there (`linked_program`, re-checked with `find_program`; an
+  unlinked or pre-existing link says to press Save once). The page hands over the
   project's design files as text (`{path, text}`, `.kicad_pro/sch/pcb/dru/wks`,
   `sym-lib-table`, `fp-lib-table` only; `safe_rel` rejects absolute, `..`, `.`,
   empty, backslash and drive paths), `Scratch` writes them to a fresh temp folder
@@ -625,7 +642,7 @@ here; the user decides). The web pages are the desktop pages without `window.__T
 
 ## Fabrication package and fab diff
 
-- `kicad.rs` `kicad_export(program, files, pcb, sch, bom_csv, step, dest)`: same
+- `kicad.rs` `kicad_export(files, pcb, sch, bom_csv, step)`: same
   temp-folder rules as `kicad_check` (`Scratch`, `safe_rel`, `run_cli`), runs
   gerbers (`--board-plot-params`; if that fails or plots nothing, a standard set:
   F.Cu + the `In*.Cu` the board names + B.Cu, paste, silk, mask, Edge.Cuts), Excellon
@@ -639,8 +656,14 @@ here; the user decides). The web pages are the desktop pages without `window.__T
   to a uniquely named `.part` (created exclusively) and renamed. A project file under `out/`
   is refused (it would mix into the package). The package layout: `gerbers/`,
   `drill/`, `assembly/positions.csv` + `bom.csv`, `documentation/schematic.pdf`, `3d/`.
-- `kicad_fab_outputs(program, files, pcb)` gives the diff the same outputs (no map, no
+- `kicad_fab_outputs(files, pcb)` (both use the linked program, as `kicad_check`) gives the diff the same outputs, each with `hash` (CRC-32 of the file without its date and version lines, so a Gerber layer whose artwork changed reads "modified") (no map, no
   PDF): path, size and, for `.drl`/`.csv`, the text.
+- `fab_core` returns notes (also in `ExportSummary.warnings`): stored plot settings without
+  Edge.Cuts get it added (the same in kivi-release.yml), no solder mask is reported; a STEP run
+  whose log says "Could not add 3D model" (project-local models aren't sent) warns; the
+  content hash also ignores net/component attribute lines (`TO.N/C/P`), so renamed nets aren't
+  "changed artwork"; Gerber layers are every file under `gerbers/` except `.gbrjob` (`.g1…` too);
+  a drill file's hash is compared when its per-tool counts are equal.
 - `src/fab/diff.js` (DOM-free): `parseDrill` (hits per size and plating, slots count one),
   `parsePositions`, `summariseOutputs`, `diffFab` (layers by name without the board's
   name, drill tools, components moved > 0.01 mm or rotated, side changes, outline size
@@ -661,7 +684,8 @@ here; the user decides). The web pages are the desktop pages without `window.__T
 `{program, version, vars}`; version from `kicad-cli version`, so KiCad 7+; vars =
 the installation's `KICADn_3DMODEL_DIR`, the user's `KICADn_3RD_PARTY`, then
 `environment.vars` from `kicad_common.json`, then the process environment; only
-existing absolute folders) and `kicad_open` (program + `.kicad_pro` only; macOS
+existing absolute folders), `kicad_link` (inspects and remembers the program on the
+Rust side; an empty path unlinks) and `kicad_open` (the linked program + `.kicad_pro` only; macOS
 through `open -a`). Settings key `kicad` (account.js, re-inspected each time
 Settings opens). Children are started with the AppImage launcher's environment
 removed (`outside_appimage`: entries pointing into `$APPDIR`, and its forced

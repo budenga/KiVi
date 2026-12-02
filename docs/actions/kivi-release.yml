@@ -7,7 +7,10 @@
 # CI doesn't run it. The BOM CSV isn't in these zips (KiVi builds it in the app); use
 # kicad-cli sch export bom if you want one here.
 #
-# - Use the container image of the KiCad version the project is saved with.
+# - Use the container image of the KiCad version the project is saved with, with its
+#   digest (a tag moves). Gerbers, drill, positions and the schematic PDF need no 3D
+#   models, so the plain image is enough; a STEP export would need the `-full` variant.
+# - Every action is pinned to a full commit SHA, its tag in a comment.
 # - A board with no stored plot settings gets outer copper, paste, silkscreen, mask
 #   and the outline (edit EXTRA_LAYERS below for inner layers).
 name: KiVi release
@@ -24,10 +27,10 @@ jobs:
     permissions:
       contents: read # the job that runs kicad-cli on the repository's files holds no write token
     container:
-      image: kicad/kicad:10.0
+      image: kicad/kicad:10.0@sha256:3f4a01786dfbe803a65f345c3342b765db9add913f5e9448f8356793714ddc34 # 10.0.8; no 3D models, none needed here
       options: --user root
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
       - name: Install zip
@@ -49,11 +52,16 @@ jobs:
             # Two projects with the same name in different folders must not share a folder or a zip:
             # the folder path (slashes as underscores) is part of the name when needed.
             slug="$name"; [ "$dir" = "." ] || slug="$(echo "${dir#./}" | tr '/ ' '__')__$name"
-            out="build/$slug"; mkdir -p "$out/gerbers" "$out/drill" "$out/assembly" "$out/documentation"
+            out="build/$slug"
+            if [ -e "$out" ]; then echo "::error::$pro and another project both map to $out: rename one folder"; exit 1; fi
+            mkdir -p "$out/gerbers" "$out/drill" "$out/assembly" "$out/documentation"
             kicad-cli pcb export gerbers --board-plot-params -o "$out/gerbers/" "$pcb" \
               || kicad-cli pcb export gerbers --layers "$EXTRA_LAYERS" -o "$out/gerbers/" "$pcb"
             # A board that never stored plot settings plots nothing with --board-plot-params.
             [ -n "$(ls -A "$out/gerbers")" ] || kicad-cli pcb export gerbers --layers "$EXTRA_LAYERS" -o "$out/gerbers/" "$pcb"
+            # Plot settings that list only some layers are the board's own choice, but a package without the outline is no use to a fab.
+            ls "$out/gerbers" | grep -qiE 'edge_cuts|\.gm1$|\.gko$' || kicad-cli pcb export gerbers --layers Edge.Cuts -o "$out/gerbers/" "$pcb"
+            ls "$out/gerbers" | grep -qiE 'mask|\.gts$|\.gbs$' || echo "::warning::$pro: the plot settings have no solder mask layers"
             kicad-cli pcb export drill --format excellon --generate-map --map-format pdf -o "$out/drill/" "$pcb"
             kicad-cli pcb export pos --format csv --units mm --side both -o "$out/assembly/positions.csv" "$pcb"
             if [ -f "$sch" ]; then kicad-cli sch export pdf -o "$out/documentation/schematic.pdf" "$sch"
@@ -61,7 +69,7 @@ jobs:
             (cd "$out" && zip -qr "$GITHUB_WORKSPACE/dist/KiVi_${slug}_${TAG}.zip" .)
           done
           ls -la dist
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: fab-packages
           path: dist/*.zip
@@ -72,7 +80,7 @@ jobs:
     permissions:
       contents: write # attaching files to the release: only this job, which runs no repository code
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: fab-packages
           path: dist

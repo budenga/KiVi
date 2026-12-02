@@ -163,6 +163,26 @@ export const linkedKicad = () => settings().kicad ?? null;
 /** Check a KiCad program or installation folder; rejects with why it isn't one. */
 export const inspectKicad = (path) => invoke("kicad_inspect", { path });
 
+/**
+ * Link KiCad on the Rust side (Settings → Save): the program that kicad-cli and Open in
+ * KiCad run is remembered there, not read from the page's settings. "" unlinks.
+ */
+export const linkKicad = (path) => invoke("kicad_link", { path });
+
+/**
+ * KiCad linked before the app kept the link itself: the page's setting is handed over once (as Settings → Save does),
+ * so Open in KiCad and the checks keep working after the update. Does nothing when the app already has a link.
+ */
+export async function migrateKicadLink() {
+  const k = linkedKicad();
+  if (!k?.program) return;
+  try {
+    if (!(await invoke("kicad_linked"))) await linkKicad(k.program);
+  } catch {
+    // not linkable any more: Settings says so when it opens
+  }
+}
+
 /** A project file inside a folder (`project` relative, with forward slashes). */
 export const projectPath = (folder, project) => `${folder.replace(/[\\/]+$/, "")}/${project}`;
 
@@ -182,7 +202,7 @@ export function kicadAction(project, notLocal = "Only for projects on this compu
 export async function openInKicad(project) {
   const k = linkedKicad();
   if (!k) throw new Error("Link KiCad in Settings first");
-  await invoke("kicad_open", { program: k.program, project });
+  await invoke("kicad_open", { project });
   toast(`Opening ${project.split(/[\\/]/).pop()} in KiCad…`);
 }
 

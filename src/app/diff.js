@@ -222,7 +222,7 @@ class DiffApp {
       this.wantBom = / — BOM$/.test(initialFile ?? "") ? initialFile : null;
       const first = cmp.files.find((f) => f.path === initialFile) ?? cmp.files[0];
       await this.showFile(first);
-      if (this.checksApi) this.addChecksEntries(cmp).catch((e) => console.warn("checks:", e));
+      if (this.checksApi && !cmp.checksAdded) this.addChecksEntries(cmp).catch((e) => console.warn("checks:", e));
       // After the first view is up: the BOM changes of each project need all its sheets, so they join the list when ready.
       this.addBomEntries(cmp).catch((e) => console.warn("BOM diff:", e));
     } catch (e) {
@@ -250,13 +250,25 @@ class DiffApp {
       // What the fab gets changes only when the board does.
       const dir = dirname(pro);
       if (this.checksApi.fabOutputs && cmp.files.some((x) => x.path.endsWith(".kicad_pcb") && (!dir || x.path.startsWith(`${dir}/`)))) {
-        const fab = `${dirname(pro) ? `${dirname(pro)}/` : ""}${name} — fab outputs`;
+        const fab = `${dir ? `${dir}/` : ""}${name} — fab outputs`;
         cmp.files.push({ path: fab, previous: fab, status: "modified", fab: { pro, name } });
       }
     }
     const current = this.file;
     this.renderFileList();
     for (const b of document.querySelectorAll("#file-list button")) b.toggleAttribute("aria-current", cmp.files[Number(b.dataset.file)] === current);
+    // The list was rebuilt without its change counts: put back those already known.
+    for (const fl of cmp.files) {
+      const res = this.cache.get(fl.path);
+      const cnt = $(`#cnt-${cmp.files.indexOf(fl)}`);
+      if (res?.diff?.summary && cnt) cnt.textContent = String(res.diff.summary.added + res.diff.summary.removed + res.diff.summary.modified);
+    }
+  }
+
+  /** A side's file source (a local copy's own, else the forge's at that commit), limited to `dir`. */
+  checkSource(ref, dir) {
+    const fg = forge(this.spec.forge);
+    return ref.src ?? fg.source({ owner: ref.owner, repo: ref.repo, ref: ref.sha, sha: ref.sha, path: dir, token: tokenFor(fg) });
   }
 
   /** A project's KiCad files on one side, paths relative to its folder: {files, entry}. */
@@ -264,20 +276,31 @@ class DiffApp {
     const ref = cmp[side];
     if (!ref.sha && !ref.src) return { files: [], entry: null };
     const dir = dirname(pro);
-    const src = ref.src ?? forge(this.spec.forge).source({ owner: ref.owner, repo: ref.repo, ref: ref.sha, sha: ref.sha, path: dir, token: tokenFor(forge(this.spec.forge)) });
+    const src = this.checkSource(ref, dir);
     const list = await src.list();
     const LIBS = /\.kicad_(sym|mod|wks)$/i; // the project's own libraries and drawing sheet: without them ERC/DRC report missing libraries
     const inDir = (p) => (dir ? p.startsWith(`${dir}/`) : true);
     const entry = findProjects(list.filter(inDir)).find((e) => e.pro === pro) ?? null;
     const wanted = list.filter((p) => inDir(p) && (/\.kicad_(pro|sch|pcb|dru)$/i.test(p) || LIBS.test(p) || /(^|\/)(sym|fp)-lib-table$/.test(p)));
-    const files = await Promise.all(wanted.map(async (p) => ({ path: dir ? p.slice(dir.length + 1) : p, text: await src.readText(p) })));
+    // A few at a time: a project with big libraries must not fire thousands of requests at once.
+    const files = [];
+    let next = 0;
+    await Promise.all(Array.from({ length: Math.min(8, wanted.length) }, async () => {
+      while (next < wanted.length) {
+        const p = wanted[next++];
+        files.push({ path: dir ? p.slice(dir.length + 1) : p, text: await src.readText(p) });
+      }
+    }));
+    files.sort((a, b) => (a.path < b.path ? -1 : 1));
     return { files, entry };
   }
 
   /** ERC and DRC of both sides, from the cache or KiCad: {erc: {a, b}, drc: {a, b}} of violation lists, plus which sheet is in which file. */
   async runChecks(res, cmp = this.cmp) {
     const api = this.checksApi;
-    const { version } = api.status();
+    const { version: kicadVersion } = api.status();
+    // KiCad's version plus a stamp of its global library tables: a report depends on both.
+    const version = (await api.context?.().catch(() => null)) ?? kicadVersion;
     const dir = dirname(res.pro);
     const out = { erc: null, drc: null, sheetFiles: new Map() };
     const sides = {};
@@ -312,7 +335,7 @@ class DiffApp {
     }
     // Which schematic file shows which sheet (ERC reports sheet paths such as /power/).
     if (out.erc && headEntry.sch) {
-      const src = cmp.head.src ?? forge(this.spec.forge).source({ owner: cmp.head.owner, repo: cmp.head.repo, ref: cmp.head.sha, sha: cmp.head.sha, path: dir, token: tokenFor(forge(this.spec.forge)) });
+      const src = this.checkSource(cmp.head, dir);
       const project = await loadProject(src, { ...headEntry, pcb: null });
       for (const page of project.pages) if (!out.sheetFiles.has(page.sheetPath)) out.sheetFiles.set(page.sheetPath, page.file);
     }
@@ -329,7 +352,7 @@ class DiffApp {
       `<tr data-v="${list}:${i}"><td>${sev(v)}</td><td>${escapeHtml(v.type.replaceAll("_", " "))}</td><td>${escapeHtml(v.description)}${v.items.length ? `<div class="muted mono" style="font-size:12px">${v.items.map((it) => escapeHtml(it.description)).join(" · ")}</div>` : ""}</td></tr>`;
     const table = (title, vs, list) =>
       vs.length ? `<h3 class="chk-title">${title} <span class="muted">${vs.length}</span></h3><table class="rules-table chk-table"><tbody>${vs.map((v, i) => row(v, i, list)).join("")}</tbody></table>` : "";
-    let html = `<div class="chk-bar"><button class="btn" id="run-checks" ${st.ok ? "" : 'aria-disabled="true"'} title="${escapeHtml(st.title)}">${res.results ? "Run again" : "Run ERC/DRC"}</button><span class="muted">${escapeHtml(st.ok ? st.title : st.title)}</span></div>`;
+    let html = `<div class="chk-bar"><button class="btn" id="run-checks" ${st.ok ? "" : 'aria-disabled="true"'} title="${escapeHtml(st.title)}">${res.results ? "Run again" : "Run ERC/DRC"}</button><span class="muted">${escapeHtml(st.title)}</span></div>`;
     if (res.results?.note) html += `<p class="muted">${escapeHtml(res.results.note)}</p>`;
     if (res.error) html += `<p class="chk-error">${escapeHtml(res.error)}</p>`;
     if (!res.results && !res.error) html += `<p class="muted">Runs KiCad's electrical (ERC) and design (DRC) rules checks on both versions and lists the violations the new version adds, and those it fixes. Needs KiCad linked in Settings.</p>`;
@@ -393,10 +416,10 @@ class DiffApp {
     let html = `<div class="chk-bar"><button class="btn" id="run-fab" ${st.ok ? "" : 'aria-disabled="true"'} title="${escapeHtml(st.title)}">${res.ran ? "Run again" : "Compare fab outputs"}</button><span class="muted">${escapeHtml(st.title)}</span></div>`;
     if (res.error) html += `<p class="chk-error">${escapeHtml(res.error)}</p>`;
     if (!res.ran && !res.error) html += `<p class="muted">Exports the Gerber layers, drill file and position file of both versions with KiCad and compares them: layers added or removed, drill hits per tool, components added, removed or moved (more than 0.01 mm, or rotated), and the board's size. Needs KiCad linked in Settings.</p>`;
-    if (res.ran) {
+    if (res.ran && !res.error) {
       html += ch.length
         ? `<table class="rules-table bom-diff"><thead><tr><th>What</th><th>Change</th></tr></thead>${ch.map((c, i) => `<tbody data-i="${i}"><tr><td><span class="st st-${c.kind}">${sign[c.kind]}</span> ${escapeHtml(c.label)}</td><td>${escapeHtml(c.detail)}</td></tr></tbody>`).join("")}</table>`
-        : `<p class="muted">No change in the layers, drill hits per tool, component positions or board size. Other edits (a moved track, a zone, silkscreen) are not compared here: look at the Gerbers or the board diff.</p>`;
+        : `<p class="muted">No change in the layers (their plotted artwork included), drill hits per tool, component positions or board size.</p>`;
     }
     $("#rules-view").innerHTML = html;
     $("#run-fab").addEventListener("click", () => {
@@ -696,7 +719,7 @@ class DiffApp {
       this.proCache.set(
         key,
         (async () => {
-          const src = ref.src ?? forge(this.spec.forge).source({ owner: ref.owner, repo: ref.repo, ref: ref.sha, sha: ref.sha, path: dir, token: tokenFor(forge(this.spec.forge)) });
+          const src = this.checkSource(ref, dir);
           const pro = (await src.list()).find((p) => p.endsWith(".kicad_pro") && dirname(p) === dir) ?? null;
           if (!pro) return { pro, vars: {} };
           return { pro, vars: JSON.parse(await src.readText(pro)).text_variables ?? {} };

@@ -445,7 +445,10 @@ Settings → **KiCad** takes KiCad's program or installation folder (typed, or
 **Browse…**): `/usr` or `/usr/bin/kicad` on Linux,
 `C:\Program Files\KiCad\10.0` on Windows, `/Applications/KiCad` on macOS.
 KiVi checks it with `kicad-cli version` (so KiCad 7 or later) and lists what it
-found. Linking is never automatic; an empty box unlinks it.
+found. Linking is never automatic; an empty box unlinks it. **Save** also hands
+the program to the app itself, which is the only copy it runs `kicad-cli` and
+"Open in KiCad" from (the page's settings can't point it at another program);
+after updating from a version without this, open Settings and press Save once.
 
 - **3D models**: KiVi expands KiCad's path variables the way KiCad does: the
   installation's library (`${KICAD10_3DMODEL_DIR}`), the Plugin and Content

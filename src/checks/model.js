@@ -6,6 +6,13 @@
 /** How far (mm) a violation may move and still be the same one. */
 export const MOVE_TOLERANCE = 0.5;
 
+/**
+ * kicad-cli 10 writes the positions of ERC items 100 times too small (a symbol at 59.69 mm is reported at 0.5969
+ * although the report says mm; DRC positions are right). Seen with 10.0.1 against the real files; the other
+ * versions are unverified, so only KiCad 10 is scaled (tools/kivi_checks.py does the same).
+ */
+const ercPositionScale = (json) => (/^10\./.test(String(json.kicad_version ?? "")) ? 100 : 1);
+
 const SEVERITY_RANK = { error: 0, warning: 1, exclusion: 2, ignore: 3 };
 
 /**
@@ -21,15 +28,17 @@ export function parseReport(report, kind) {
   // Another KiCad version's report may have another shape: an empty list would look like a clean board.
   if (!json || typeof json !== "object" || !Array.isArray(kind === "erc" ? json.sheets : json.violations)) throw new Error(`Not a KiCad ${kind.toUpperCase()} report this KiVi understands`);
   const out = [];
+  const scale = kind === "erc" ? ercPositionScale(json) : 1;
   const add = (v, sheet, group) => {
     out.push({
       kind,
-      severity: v.severity ?? "error",
+      // KiCad 9+ keeps an excluded item's own severity and adds `excluded: true`; older reports say "exclusion".
+      severity: v.excluded ? "exclusion" : (v.severity ?? "error"),
       type: v.type ?? "unknown",
       description: v.description ?? "",
       sheet,
       group,
-      items: (v.items ?? []).map((it) => ({ description: it.description ?? "", ref: itemRef(it.description), net: itemNet(it.description), x: it.pos?.x ?? null, y: it.pos?.y ?? null })),
+      items: (v.items ?? []).map((it) => ({ description: it.description ?? "", ref: itemRef(it.description), net: itemNet(it.description), uuid: it.uuid ?? null, x: it.pos?.x == null ? null : it.pos.x * scale, y: it.pos?.y == null ? null : it.pos.y * scale })),
     });
   };
   if (kind === "erc") {
@@ -37,7 +46,10 @@ export function parseReport(report, kind) {
   } else {
     for (const group of ["violations", "unconnected_items", "schematic_parity"]) for (const v of json[group] ?? []) add(v, null, group);
   }
-  return out.sort((a, b) => (SEVERITY_RANK[a.severity] ?? 9) - (SEVERITY_RANK[b.severity] ?? 9) || a.type.localeCompare(b.type) || a.description.localeCompare(b.description));
+  const sorted = out.sort(order);
+  // Rules the project set to "ignore" aren't reported at all: a violation of one that vanishes is silenced, not fixed.
+  sorted.ignored = new Set((json.ignored_checks ?? []).map((c) => c.key).filter(Boolean));
+  return sorted;
 }
 
 /** The reference designator an item description names ("Pad 2 [GND] of JP1 on …", "Footprint P3", "Symbol R5 Pin 1"), or null. */
@@ -82,10 +94,13 @@ export function diffChecks(a, b) {
   }
   const unchanged = [];
   const added = [];
+  const uuids = (v) => v.items.map((i) => i.uuid ?? "").sort().join();
   for (const v of b) {
     const list = left.get(violationKey(v));
     if (list?.length) {
-      list.pop();
+      // Among look-alikes (several dangling vias…) the one on the same objects is the same violation.
+      const i = list.findIndex((o) => uuids(o) && uuids(o) === uuids(v));
+      list.splice(i >= 0 ? i : list.length - 1, 1);
       unchanged.push(v);
     } else added.push(v);
   }
@@ -116,7 +131,7 @@ export function diffChecks(a, b) {
   // stopped being reported while silenced isn't a fixed one.
   const newOnes = stillAdded.filter((v) => live(v));
   unchanged.push(...stillAdded.filter((v) => !live(v)));
-  fixed = fixed.filter((o) => live(o));
+  fixed = fixed.filter((o) => live(o) && !b.ignored?.has(o.type));
   return { added: newOnes.sort(order), fixed: fixed.sort(order), unchanged, summary: { added: newOnes.length, fixed: fixed.length, unchanged: unchanged.length } };
 }
 
