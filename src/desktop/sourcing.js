@@ -30,12 +30,14 @@ export function sourcingApi() {
     /** @returns {Promise<{info: Map, errors: object, providers: string[], config: object, requested: number, fromCache: number}>} */
     async check(mpns, { refresh = false, onProgress } = {}) {
       const config = readConfig(settings());
-      const status = await keyStatus();
+      // A credential store that can't be read still leaves the keyless provider (LCSC).
+      const status = await keyStatus().catch(() => ({ mouser: false, digikey: false, error: "the credential store couldn't be read" }));
       const providers = [...KEYED.filter((p) => status[p]), ...(config.lcsc ? ["lcsc"] : [])];
       if (!providers.length) return { info: new Map(), errors: {}, providers, config, requested: 0, fromCache: 0 };
       const r = await lookups.lookup(mpns, { providers, currency: config.currency, refresh, onProgress });
       const rejected = { ...(settings().sourcingRejected ?? {}) };
-      for (const [p, msg] of Object.entries(r.errors)) if (/^rejected/.test(msg)) rejected[p] = true;
+      for (const [p, msg] of Object.entries(r.errors)) if (/(^|: )rejected/.test(msg)) rejected[p] = true; // also "partial: rejected: …"
+      for (const p of providers) if (!r.errors[p]) delete rejected[p]; // answered: the key works after all
       if (JSON.stringify(rejected) !== JSON.stringify(settings().sourcingRejected ?? {})) saveSettings({ ...settings(), sourcingRejected: rejected });
       return { ...r, providers, config };
     },

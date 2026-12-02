@@ -26,7 +26,20 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use tauri::{AppHandle, Emitter};
 
-const SERVICE: &str = "app.kivi.desktop";
+/// The credential-store service name when the app's identifier isn't known yet (tests).
+const DEFAULT_SERVICE: &str = "app.kivi.desktop";
+static SERVICE_NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// Use the app's bundle identifier as the store's service name (called once at start-up). A build with its own
+/// identifier (a test build next to the installed app) then has its own items and never reads or overwrites the
+/// installed app's tokens.
+pub(crate) fn init_service(identifier: &str) {
+    let _ = SERVICE_NAME.set(identifier.to_string());
+}
+
+fn service() -> &'static str {
+    SERVICE_NAME.get().map_or(DEFAULT_SERVICE, String::as_str)
+}
 /// An item that is only ever read, to find out whether the store answers at all.
 const PROBE: &str = "__probe";
 /// The forges KiVi signs in to (the same ids as src/forge/*.js).
@@ -94,7 +107,7 @@ struct Os;
 
 impl Os {
     fn entry(account: &str) -> Result<keyring::Entry, String> {
-        keyring::Entry::new(SERVICE, account).map_err(scrub)
+        keyring::Entry::new(service(), account).map_err(scrub)
     }
 }
 

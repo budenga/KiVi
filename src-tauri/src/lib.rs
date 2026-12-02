@@ -272,7 +272,8 @@ pub fn run() {
     builder
         .manage(Workspace::default())
         .manage(update::Pending::default())
-        .setup(|_| {
+        .setup(|app| {
+            secrets::init_service(&app.config().identifier);
             update::cleanup(); // Windows: the previous version left by an update
             Ok(())
         })

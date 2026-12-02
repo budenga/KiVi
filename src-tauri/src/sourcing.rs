@@ -118,7 +118,13 @@ impl Http for Net {
         // reqwest's own errors name the URL (Mouser's key is in it), so none of them is passed on.
         let resp = r.send().map_err(|_| "network error: could not reach the provider".to_string())?;
         let status = resp.status().as_u16();
-        let body = resp.text().map_err(|_| "network error: the answer was cut off".to_string())?;
+        // A part search answers in kilobytes; more than this is not one.
+        const MAX_BODY: u64 = 5 * 1024 * 1024;
+        let mut body = String::new();
+        std::io::Read::read_to_string(&mut std::io::Read::take(resp, MAX_BODY + 1), &mut body).map_err(|_| "network error: the answer was cut off".to_string())?;
+        if body.len() as u64 > MAX_BODY {
+            return Err("the provider's answer is too large".into());
+        }
         Ok(Resp { status, body })
     }
 }
@@ -179,6 +185,17 @@ fn text(v: &Value) -> String {
 
 /// "$0.10", "0,10 €", "1.234,56 €", "US$ 1,234.56" → the number. The last separator is the decimal one when there are two kinds.
 pub(crate) fn parse_price(s: &str) -> Option<f64> {
+    parse_price_in(s, "")
+}
+
+/// Currencies whose prices are written with a decimal comma: "1,250 €" is 1.25 there, not 1250.
+fn decimal_comma(currency: &str) -> bool {
+    matches!(currency.to_ascii_uppercase().as_str(), "EUR" | "SEK" | "NOK" | "DKK" | "PLN" | "CZK" | "HUF" | "RON" | "BGN" | "HRK")
+}
+
+/// `parse_price`, told the price's currency (a lone comma then is a decimal comma for the currencies that write it so).
+pub(crate) fn parse_price_in(s: &str, currency: &str) -> Option<f64> {
+    let decimal_comma = decimal_comma(currency) || s.contains('€');
     let t: String = s.chars().filter(|c| c.is_ascii_digit() || *c == '.' || *c == ',').collect();
     if t.is_empty() {
         return None;
@@ -189,7 +206,7 @@ pub(crate) fn parse_price(s: &str) -> Option<f64> {
         (Some(_), Some(_)) => t.replace(',', ""),
         (None, Some(c)) => {
             // "1,234" is a thousands group, "0,10" a decimal comma.
-            if t.len() - c - 1 == 3 && t.matches(',').count() >= 1 && c > 0 && t[..c].len() <= 3 && !t.starts_with('0') {
+            if !decimal_comma && t.len() - c - 1 == 3 && t.matches(',').count() >= 1 && c > 0 && t[..c].len() <= 3 && !t.starts_with('0') {
                 t.replace(',', "")
             } else {
                 t.replace(',', ".")
@@ -206,9 +223,11 @@ fn lifecycle_from(status: &str, discontinued: bool, end_of_life: bool) -> &'stat
         "obsolete"
     } else if s.contains("not for new") || s.contains("nrnd") || s.contains("not recommended") {
         "nrnd"
+    } else if s.contains("discontinued at digi-key") {
+        "nrnd" // the distributor stopped stocking it; the manufacturer hasn't said so
     } else if s.contains("last time buy") || s.contains("end of life") || s.contains("eol") || s.contains("discontinued") || discontinued || end_of_life {
         "eol"
-    } else if s.contains("active") || s.contains("new product") {
+    } else if s.contains("active") || s.contains("new product") || s.contains("new at mouser") {
         "active"
     } else {
         "unknown"
@@ -221,8 +240,13 @@ fn eq(a: &str, b: &str) -> bool {
 
 /// Mouser's partnumber search → one `Part` per wanted number that came back with exactly that MPN.
 pub(crate) fn parse_mouser(json: &Value, wanted: &[String]) -> Result<Lookup, String> {
-    if json["Errors"].as_array().is_some_and(|e| !e.is_empty()) {
-        return Err("mouser reported an error for this request".into());
+    if let Some(errors) = json["Errors"].as_array().filter(|e| !e.is_empty()) {
+        // Mouser answers a refused key with HTTP 200 and an error naming the key. Fixed phrases only: the message may echo it.
+        let key_refused = errors.iter().any(|e| {
+            let field = |k: &str| text(&e[k]).to_ascii_lowercase();
+            field("ResourceKey") == "invalididentifier" || field("PropertyName").contains("key") || (field("Code") == "invalid" && field("Message").contains("identifier"))
+        });
+        return Err(if key_refused { "rejected: mouser refused the key".into() } else { "mouser reported an error for this request".into() });
     }
     let parts = json["SearchResults"]["Parts"].as_array().cloned().unwrap_or_default();
     let mut out = Lookup::default();
@@ -235,7 +259,19 @@ pub(crate) fn parse_mouser(json: &Value, wanted: &[String]) -> Result<Lookup, St
         };
         let breaks = p["PriceBreaks"]
             .as_array()
-            .map(|a| a.iter().filter_map(|b| Some(PriceBreak { qty: whole(&b["Quantity"]), price: num(&b["Price"])?, currency: text(&b["Currency"]) })).collect())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|b| {
+                        let currency = text(&b["Currency"]);
+                        let price = match &b["Price"] {
+                            Value::String(s) => parse_price_in(s, &currency).or_else(|| s.trim().parse().ok()),
+                            v => num(v),
+                        }?;
+                        // A price without its currency can't be added to anything: not used.
+                        (!currency.is_empty()).then_some(PriceBreak { qty: whole(&b["Quantity"]), price, currency })
+                    })
+                    .collect()
+            })
             .unwrap_or_default();
         let url = |k: &str| Some(text(&p[k])).filter(|s| s.starts_with("https://"));
         out.parts.push(Part {
@@ -501,7 +537,14 @@ pub async fn sourcing_key_status() -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(|| {
         let mut o = serde_json::Map::new();
         for (p, a) in [("mouser", "sourcing:mouser"), ("digikey", "sourcing:digikey")] {
-            o.insert(p.into(), Value::Bool(crate::secrets::secret_get_internal(a)?.is_some()));
+            // A store that can't be read must not stop the keyless provider: that key reads as not set, with the reason.
+            match crate::secrets::secret_get_internal(a) {
+                Ok(v) => o.insert(p.into(), Value::Bool(v.is_some())),
+                Err(e) => {
+                    o.insert("error".into(), Value::String(e));
+                    o.insert(p.into(), Value::Bool(false))
+                }
+            };
         }
         Ok(Value::Object(o))
     })
@@ -544,6 +587,10 @@ mod tests {
             assert_eq!(parse_price(s), Some(want), "{s}");
         }
         assert_eq!(parse_price("free"), None);
+        // A decimal comma with three decimals, in a currency that writes it so
+        assert_eq!(parse_price_in("1,250", "EUR"), Some(1.25));
+        assert_eq!(parse_price_in("1,250 €", ""), Some(1.25));
+        assert_eq!(parse_price_in("1,250", "USD"), Some(1250.0));
     }
 
     #[test]
@@ -567,6 +614,16 @@ mod tests {
         let v: Value = serde_json::from_str(r#"{"Errors":[{"Id":1,"Code":"Invalid","Message":"Invalid unique identifier: SECRETKEY"}],"SearchResults":null}"#).unwrap();
         let e = parse_mouser(&v, &names(&["X"])).unwrap_err();
         assert!(!e.contains("SECRETKEY"));
+        assert!(e.starts_with("rejected:"), "{e}");
+        let other: Value = serde_json::from_str(r#"{"Errors":[{"Id":2,"Code":"TooMany","Message":"Too many requests","ResourceKey":"TooManyRequests","PropertyName":"Request"}],"SearchResults":null}"#).unwrap();
+        assert!(!parse_mouser(&other, &names(&["X"])).unwrap_err().starts_with("rejected"));
+    }
+
+    #[test]
+    fn lifecycle_of_distributor_words() {
+        assert_eq!(lifecycle_from("New At Mouser", false, false), "active");
+        assert_eq!(lifecycle_from("Discontinued at Digi-Key", false, false), "nrnd");
+        assert_eq!(lifecycle_from("Discontinued", false, false), "eol");
     }
 
     #[test]
