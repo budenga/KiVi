@@ -309,8 +309,8 @@ Rust `git2` crate), with HTTPS going through the same TLS stack as sign-in.
   project as it was at that commit, on the same tab, sheet and selection; the
   button then shows the commit (`🕘 07eced8`, in orange) and the menu's first
   item goes back to the latest. For a local copy, while an earlier commit is
-  shown, live reload and **Open in KiCad** wait until you're back on the
-  working files. Not shown while reviewing a pull request.
+  shown, live reload waits until you're back on the working files, and
+  **Open in KiCad** opens a copy of that commit (see below). Not shown while reviewing a pull request.
 - With a local copy open, the branch button also counts the changed files and
   its menu has:
   - **New branch…** creates a branch at the current commit and switches to it;
@@ -364,9 +364,17 @@ after updating from a version without this, open Settings and press Save once.
 - **Open in KiCad**: a button next to the branch button when a project is open,
   and an item in each project card's `⋯` menu. It opens the project's
   `.kicad_pro` in KiCad's project manager; saving in KiCad reloads the view.
-  It's greyed out (hover it for why) until KiCad is linked, for projects that
-  aren't on this computer (a GitHub or GitLab project without a local copy: **Download**
-  or **Link** it first), and for projects without a `.kicad_pro`.
+  For a project that isn't on this computer as working files (a GitHub or
+  GitLab project without a local copy, or a local copy shown at an earlier
+  commit), the viewer's button opens a **copy**: the project's design files and
+  its own symbol and footprint libraries, at the commit you're looking at, are
+  written to KiVi's cache folder and opened from there. Opening the same commit
+  again reopens that copy, with any changes you saved in it; nothing goes back
+  to GitHub or GitLab (to work on the repository, **Download** or **Link** it).
+  3D models that live in the repository aren't copied, so KiCad's 3D viewer may
+  miss them. A card's `⋯` menu only opens local copies.
+  The button is greyed out (hover it for why) until KiCad is linked, and for
+  projects without a `.kicad_pro`.
 
 ## Signing in to GitHub and GitLab
 

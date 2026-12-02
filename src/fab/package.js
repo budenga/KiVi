@@ -9,11 +9,13 @@ export function packageName(project, version) {
 
 /**
  * The KiCad files of the project in `dir` (the folder of its .kicad_pro, "" at the top), read from a source,
- * as {path relative to dir, text}. Design files and library tables only.
+ * as {path relative to dir, text}. Design files and library tables only; with `libraries`, also the
+ * project's own symbol and footprint libraries (.kicad_sym, .kicad_mod), for opening the project in KiCad.
  * @param {{list(): Promise<string[]>, readText(path: string): Promise<string>}} source
  */
-export async function collectProjectFiles(source, dir) {
+export async function collectProjectFiles(source, dir, { libraries = false } = {}) {
   const inDir = (p) => (dir ? p.startsWith(`${dir}/`) : true);
-  const wanted = (await source.list()).filter((p) => inDir(p) && (/\.kicad_(pro|sch|pcb|dru|wks)$/i.test(p) || /(^|\/)(sym|fp)-lib-table$/.test(p)));
+  const kinds = libraries ? /\.kicad_(pro|sch|pcb|dru|wks|sym|mod)$/i : /\.kicad_(pro|sch|pcb|dru|wks)$/i;
+  const wanted = (await source.list()).filter((p) => inDir(p) && (kinds.test(p) || /(^|\/)(sym|fp)-lib-table$/.test(p)));
   return Promise.all(wanted.map(async (p) => ({ path: dir ? p.slice(dir.length + 1) : p, text: await source.readText(p) })));
 }

@@ -465,7 +465,7 @@ README doesn't: conventions, environment and pitfalls.
   `git_log`, and `GitRevSource` (tauri.js: `git_list`/`git_read` at that
   commit, paths made relative to the open folder, which may sit below the
   repository's root). While a `GitRevSource` is open, live reload is skipped
-  and Open in KiCad is greyed out; switching branch returns to the working files.
+  and Open in KiCad opens a copy (below); switching branch returns to the working files.
 - Visual diff button `#visual-diff` (index.html, set by `setDiffButton` in
   `src/app/diff-button.js` from main.js `setForgeDiff` or git.js
   `mountGitMenu`; it replaced the branch menu's "Visual diff of changes", the
@@ -608,8 +608,19 @@ mounted AppImage's environment under xvfb (`--ignored opens_installed_kicad`,
 run with `KIVI_TEST_PROJECT`; isolate `XDG_CONFIG_HOME` or KiCad adds it to the
 user's recent projects). "Open in KiCad" (`#open-kicad` in `index.html`, next to
 the branch menu, and the cards' `⋯` menu) is greyed out with `aria-disabled`
-(the tooltip and a click say why): KiCad not linked, project not on this
-computer, or no `.kicad_pro`. The user chose an explicit link (no
+(the tooltip and a click say why): KiCad not linked, or no `.kicad_pro`. In the
+viewer, a project without working files on this computer (a forge source, or a
+`GitRevSource`) opens as a **copy** (the user's request): `src/desktop/open-copy.js`
+collects its design files plus the project's own `.kicad_sym`/`.kicad_mod`
+(`collectProjectFiles(…, {libraries: true})`, fab/package.js) and calls
+`kicad_open_copy` (kicad.rs: `place_copy` writes them to
+`<app cache>/kicad-copies/<forge-owner-repo-sha12-project>` through a `.part-*`
+folder and a rename, then `open_with`; an existing copy is reused untouched, so
+edits made in KiCad survive; external references are allowed there, unlike
+kicad-cli runs). A forge source at a branch asks for its tip SHA first
+(`forge.commits`); failing that the label gets the branch and time, so a stale
+copy is never reused. Repository 3D models (binary) aren't copied. Cards still
+need a local copy. The user chose an explicit link (no
 auto-detection), a path box with Browse…, and greying out instead of hiding.
 Windows paths come from KiCad's documentation, untested; macOS paths were
 checked by hand with KiCad 10.0.1 (see Build and run).

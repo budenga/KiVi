@@ -292,6 +292,7 @@ pub fn run() {
             kicad::kicad_link,
             kicad::kicad_linked,
             kicad::kicad_open,
+            kicad::kicad_open_copy,
             kicad::kicad_check,
             kicad::kicad_export,
             kicad::kicad_fab_outputs,

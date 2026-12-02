@@ -293,7 +293,7 @@ function cardHtml(p) {
     ? `<button type="button" data-git="unlink" title="${escapeHtml(`Stop using the local copy in ${local} (the folder is kept)`)}">Unlink</button>`
     : `<button type="button" data-git="clone" title="Download the repository to a folder on this computer">Download</button><button type="button" data-git="link" title="Use a clone of this repository that's already on this computer">Link</button>`;
   // Greyed out until KiCad is linked in Settings, and without a local copy to open.
-  const kicad = kicadAction(local ? projectPath(local, p.pro ?? p.pcb) : null, "Download or Link this repository first: KiCad opens the local copy");
+  const kicad = kicadAction(local ? projectPath(local, p.pro ?? p.pcb) : null, "Open the project in the viewer to open a copy of it in KiCad, or Download or Link this repository to work on it");
   return `<li class="project-card" data-key="${escapeHtml(p.key)}">
     <a class="project-thumb" href="${escapeHtml(view())}" tabindex="-1" aria-hidden="true">${thumb}</a>
     <div class="project-info">
