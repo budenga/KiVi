@@ -160,12 +160,20 @@ function localHistory(folder, root, history) {
     folder,
     remote: false,
     // The branch checked out, or the commit being viewed.
-    fileCommits: async (file, offset, count) => (await invoke("git_log", { path: root, limit: offset + count, rev: history.viewing() ?? null, file: prefix + file })).slice(offset),
+    // Each commit says under which name the file was there (a rename is followed back): `file` / `parentFile`, relative like `file`.
+    // `repoFile` / `parentRepoFile` are the same paths from the repository's root: a rename from outside the open folder
+    // (hw/ → hardware/) can't be written relative to it, and is read by its repository path.
+    fileCommits: async (file, offset, count) => {
+      const rel = (p) => (p?.startsWith(prefix) ? p.slice(prefix.length) : undefined);
+      const list = await invoke("git_log", { path: root, limit: offset + count, rev: history.viewing() ?? null, file: prefix + file });
+      return list.slice(offset).map(({ path, parent_path, parent_blob, ...c }) => ({ ...c, file: rel(path), parentFile: rel(parent_path), repoFile: path, parentRepoFile: parent_path, parentBlob: parent_blob }));
+    },
+    followsRenames: true,
     // A commit where the file doesn't exist reads as absent; any other failure (a busy repository, a bad
     // revision) is an error, never an empty file: it would show every part as added or removed.
     readAt: async (c, file) => {
       try {
-        return new TextDecoder().decode(new Uint8Array(await invoke("git_read", { path: root, rev: c.sha, file: prefix + file })));
+        return new TextDecoder().decode(new Uint8Array(await invoke("git_read", { path: root, rev: c.sha, file: c.repoFile ?? prefix + file })));
       } catch (e) {
         if (/: not in /.test(String(e))) return null;
         throw e;

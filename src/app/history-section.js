@@ -48,13 +48,16 @@ export function mountHistory(el, app, subject, file, renderOpts = {}) {
   const box = document.createElement("div");
   box.className = "part-history";
   el.appendChild(box);
-  const st = { commits: [], exhausted: false, next: 0, entries: [], used: 0, loading: false, started: false, error: null, empty: false, listed: 0, reads: 0, renamedAtEnd: false };
+  const st = { commits: [], exhausted: false, next: 0, entries: [], loading: false, started: false, error: null, empty: false, listed: 0, reads: 0, renamedAtEnd: false };
 
   const read = (c) => {
-    const k = `${file}@${keyOf(c)}`;
+    const path = c.file ?? file; // another name than the subject's file once it was renamed
+    const k = `${c.repoFile ?? path}@${keyOf(c)}`;
     if (!texts.has(k)) {
       if (!p.readCosts || p.readCosts()) st.reads++;
-      texts.set(k, p.readAt(c, file).catch((e) => (texts.delete(k), Promise.reject(e)))); // a failed read is never kept
+      texts.set(k, p.readAt(c, path).catch((e) => (texts.delete(k), Promise.reject(e)))); // a failed read is never kept
+      // Versions are big: keep the latest few (a pair needs two), the diffs are kept apart.
+      while (texts.size > 8) texts.delete(texts.keys().next().value);
     }
     return texts.get(k);
   };
@@ -118,13 +121,13 @@ export function mountHistory(el, app, subject, file, renderOpts = {}) {
         .map(({ commit, older, changes, added, root }) => {
           const what = changes.map((c) => `<div class="hist-what"><span class="st st-${c.kind}">${{ added: "+", removed: "−", modified: "~" }[c.kind]}</span> ${escapeHtml(c.detail || c.type)}</div>`).join("");
           const href = p.compareHref?.(commit);
-          return `<li><div class="hist-head"><span class="mono">${escapeHtml(commit.sha.slice(0, 7))}</span><span class="muted">${escapeHtml(commit.author)} · ${ago(commit.time)}</span></div><div class="hist-msg">${escapeHtml(commit.summary)}</div>${what}${added && !root ? `<div class="muted">The file was added or renamed here.</div>` : ""}${href ? `<a class="hist-link" href="${escapeHtml(href)}">Visual diff${root ? " (the first commit)" : ""}</a>` : ""}</li>`;
+          return `<li><div class="hist-head"><span class="mono">${escapeHtml(commit.sha.slice(0, 7))}</span><span class="muted">${escapeHtml(commit.author)} · ${ago(commit.time)}</span></div><div class="hist-msg">${escapeHtml(commit.summary)}</div>${what}${added && !root ? `<div class="muted">${p.followsRenames ? "The file was created here." : "The file was added or renamed here."}</div>` : ""}${href ? `<a class="hist-link" href="${escapeHtml(href)}">Visual diff${root ? " (the first commit)" : ""}</a>` : ""}</li>`;
         })
         .join("");
-      const note = st.loading ? "Reading history…" : st.error ? escapeHtml(st.error) : st.empty ? "No commit changed it in this file." : st.done ? (st.renamedAtEnd ? "The file starts here under this name; older history under another name isn't followed." : "That is all of its history.") : "";
+      const note = st.loading ? "Reading history…" : st.error ? escapeHtml(st.error) : st.empty ? "No commit changed it in this file." : st.done ? (st.renamedAtEnd && !p.followsRenames ? "The file starts here under this name; older history under another name isn't followed." : "That is all of its history.") : "";
       box.innerHTML = `<div class="panel-title">History</div>${rows ? `<ul class="hist-list">${rows}</ul>` : ""}
-        <div class="hist-foot muted">${note}${st.entries.length || st.done ? "" : ""}${costText(p, st)}</div>
-        ${!st.done && !st.loading ? `<div class="actions"><button class="btn" data-h="more">${st.entries.length ? "Show more" : "Try the next commits"}</button><span class="muted hist-budget">next ${PAIRS} versions${p.remote ? `, up to ${PAIRS + 2} requests` : ""}</span></div>` : ""}`;
+        <div class="hist-foot muted">${note}${costText(p, st)}</div>
+        ${!st.done && !st.loading ? `<div class="actions"><button class="btn" data-h="more">${st.error ? "Retry" : st.entries.length ? "Show more" : "Try the next commits"}</button><span class="muted hist-budget">next ${PAIRS} versions${p.remote ? `, up to ${PAIRS + 2} requests` : ""}</span></div>` : ""}`;
     }
     for (const b of box.querySelectorAll("[data-h]")) b.addEventListener("click", more);
   }

@@ -910,6 +910,16 @@ pub struct CommitInfo {
     /// With a path filter: the first parent (the version to compare with); None for a root commit.
     #[serde(skip_serializing_if = "Option::is_none")]
     parent: Option<String>,
+    /// With a path filter: the file's path at this commit and at the first parent. They differ where the
+    /// file was renamed (the history follows it back under its older name, like `git log --follow`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    parent_path: Option<String>,
+    /// With a path filter: the file's blob at the first parent (under `parent_path`), so the version to compare
+    /// with is the same one the neighbouring list entry holds and is read once.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    parent_blob: Option<String>,
 }
 
 /// The id of `file` in a commit's tree, if it is there.
@@ -917,11 +927,26 @@ fn blob_at(c: &git2::Commit, file: &str) -> Option<git2::Oid> {
     c.tree().ok()?.get_path(Path::new(file)).ok().map(|e| e.id())
 }
 
+/// Where `file` (new in `c`: the first parent doesn't have it at that path) came from, when `c`
+/// renamed or copied it: git's similarity detection over the two trees, as `git log --follow` does.
+fn renamed_from(repo: &Repository, parent: &git2::Commit, c: &git2::Commit, file: &str) -> Option<String> {
+    let mut opts = git2::DiffOptions::new();
+    let mut diff = repo.diff_tree_to_tree(parent.tree().ok().as_ref(), c.tree().ok().as_ref(), Some(&mut opts)).ok()?;
+    let mut find = git2::DiffFindOptions::new();
+    find.renames(true).copies(false).rename_threshold(50);
+    diff.find_similar(Some(&mut find)).ok()?;
+    let ext = Path::new(file).extension();
+    // A sheet doesn't become a board: only a file of the same kind counts as the same file renamed.
+    diff.deltas().find(|d| d.status() == git2::Delta::Renamed && d.new_file().path() == Some(Path::new(file)) && d.old_file().path().and_then(|p| p.extension()) == ext).and_then(|d| d.old_file().path().map(|p| p.to_string_lossy().replace('\\', "/")))
+}
+
 fn log(repo: &Repository, limit: usize, rev: Option<&str>, file: Option<&str>) -> Result<Vec<CommitInfo>, String> {
     let file = file.filter(|f| !f.is_empty());
     if let Some(f) = file {
         // Repository paths only: no climbing out, no absolute paths.
-        let drive = f.len() >= 2 && f.as_bytes()[1] == b':';
+        // "C:/x" and "C:" are drives; "a:b.kicad_sch" is a file name (legal off Windows).
+        let b = f.as_bytes();
+        let drive = b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b.len() == 2 || b[2] == b'/');
         if f.starts_with('/') || f.contains('\\') || drive || f.contains('\0') || f.split('/').any(|p| p == "..") {
             return Err(format!("not a repository path: {f}"));
         }
@@ -942,21 +967,37 @@ fn log(repo: &Repository, limit: usize, rev: Option<&str>, file: Option<&str>) -
     } else {
         walk.set_sorting(git2::Sort::TIME).map_err(|e| e.message().to_string())?;
     }
+    // The file's name as of the commit being looked at: it changes when a commit renamed it.
+    let mut current = file.unwrap_or("").to_string();
     Ok(walk
         .flatten()
         .filter_map(|id| repo.find_commit(id).ok())
         .filter_map(|c| {
+            let path_here = current.clone();
+            let mut path_before = current.clone(); // the file's path at the first parent
+            let mut blob_before: Option<git2::Oid> = None;
             let blob = match file {
                 None => None,
-                Some(f) => {
+                Some(_) => {
                     // Changed here when it differs from the first parent (a root commit has none to match).
-                    let now = blob_at(&c, f);
-                    let same_as_parent = match c.parent(0) {
-                        Err(_) => now.is_none(),
-                        Ok(p) => blob_at(&p, f) == now,
+                    let now = blob_at(&c, &current);
+                    let parent = c.parent(0).ok();
+                    let before = parent.as_ref().and_then(|p| blob_at(p, &current));
+                    blob_before = before;
+                    let same_as_parent = match &parent {
+                        None => now.is_none(),
+                        Some(_) => before == now,
                     };
                     if same_as_parent {
                         return None;
+                    }
+                    // New at this path: perhaps the parent had it under another name.
+                    if let (Some(_), None, Some(p)) = (now, before, &parent) {
+                        if let Some(old) = renamed_from(repo, p, &c, &current) {
+                            blob_before = parent.as_ref().and_then(|p| blob_at(p, &old));
+                            path_before = old.clone();
+                            current = old;
+                        }
                     }
                     now.map(|b| b.to_string())
                 }
@@ -968,6 +1009,9 @@ fn log(repo: &Repository, limit: usize, rev: Option<&str>, file: Option<&str>) -
                 time: c.time().seconds(),
                 blob,
                 parent: if file.is_some() { c.parent_id(0).ok().map(|p| p.to_string()) } else { None },
+                path: file.map(|_| path_here),
+                parent_path: file.map(|_| path_before),
+                parent_blob: blob_before.map(|b| b.to_string()),
             })
         })
         .take(limit)
@@ -1549,6 +1593,45 @@ mod tests {
     }
 
     #[test]
+    fn log_of_one_file_follows_a_rename() {
+        let (base, _bare, repo) = fixture("followlog");
+        let work = workdir(&repo).unwrap();
+        let who = ("T", "t@example.com");
+        let sch = |n: u32| format!("(kicad_sch (version 2)\n{})", (0..40).map(|i| format!("  (symbol (lib_id \"R\") (at {i} {})", if i == 0 { n } else { 1 })).collect::<Vec<_>>().join("\n"));
+        write(&work, "old/board.kicad_sch", &sch(1));
+        commit(&repo, &["old/board.kicad_sch".into()], "add it", who).unwrap();
+        write(&work, "old/board.kicad_sch", &sch(2));
+        commit(&repo, &["old/board.kicad_sch".into()], "edit under the old name", who).unwrap();
+        // Rename (a small edit with it: similarity detection, not an exact move).
+        std::fs::create_dir_all(work.join("new")).unwrap();
+        std::fs::remove_file(work.join("old/board.kicad_sch")).unwrap();
+        write(&work, "new/main.kicad_sch", &sch(3));
+        commit(&repo, &["old/board.kicad_sch".into(), "new/main.kicad_sch".into()], "rename it", who).unwrap();
+        write(&work, "new/main.kicad_sch", &sch(4));
+        commit(&repo, &["new/main.kicad_sch".into()], "edit under the new name", who).unwrap();
+
+        let l = log(&repo, 10, None, Some("new/main.kicad_sch")).unwrap();
+        let got: Vec<_> = l.iter().map(|c| (c.summary.as_str(), c.path.as_deref().unwrap(), c.parent_path.as_deref().unwrap())).collect();
+        assert_eq!(
+            got,
+            vec![
+                ("edit under the new name", "new/main.kicad_sch", "new/main.kicad_sch"),
+                ("rename it", "new/main.kicad_sch", "old/board.kicad_sch"),
+                ("edit under the old name", "old/board.kicad_sch", "old/board.kicad_sch"),
+                ("add it", "old/board.kicad_sch", "old/board.kicad_sch"),
+            ]
+        );
+        // The old name alone stops where it was deleted: the rename commit shows it gone.
+        let old = log(&repo, 10, None, Some("old/board.kicad_sch")).unwrap();
+        assert_eq!(old.iter().map(|c| c.summary.as_str()).collect::<Vec<_>>(), vec!["rename it", "edit under the old name", "add it"]);
+        // The parent's blob is the one the neighbouring entry holds (read once), also across the rename
+        assert_eq!(l[1].parent_blob, l[2].blob);
+        assert_eq!(l[0].parent_blob, l[1].blob);
+        assert!(old[0].blob.is_none());
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
     fn log_of_one_file() {
         let (base, _bare, repo) = fixture("filelog");
         let work = workdir(&repo).unwrap();
@@ -1579,6 +1662,7 @@ mod tests {
         assert!(log(&repo, 10, None, Some("a\\..\\b")).is_err());
         assert!(log(&repo, 10, None, Some("C:/x")).is_err());
         // Each entry names its first parent: the version to compare with (the first commit has none).
+        assert!(sch.iter().all(|c| c.path.as_deref() == Some("board/board.kicad_sch") && c.parent_path.as_deref() == Some("board/board.kicad_sch")));
         let other = all.iter().find(|c| c.summary == "touch another file").unwrap();
         assert_eq!(sch[0].parent.as_deref(), Some(other.sha.as_str()));
         assert!(sch[2].parent.is_none());

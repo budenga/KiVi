@@ -358,19 +358,15 @@ async function branches(owner, repo, token = null) {
   return (await pages(`/projects/${pid(nwoOf(owner, repo))}/repository/branches`, token, { max: 5 })).map((b) => ({ name: b.name }));
 }
 
-/** `count` commits of `ref` from `offset` (a multiple of `count`), newest first. */
-async function commits(owner, repo, ref, offset, count, token = null) {
+/** `count` commits of `ref` from `offset` (a multiple of `count`), newest first; `query` narrows them (a file's `&path=…`). */
+async function commits(owner, repo, ref, offset, count, token = null, query = "") {
   const page = Math.floor(offset / count) + 1;
-  const batch = await request(`/projects/${pid(nwoOf(owner, repo))}/repository/commits?ref_name=${encodeURIComponent(ref)}&per_page=${count}&page=${page}`, { token });
+  const batch = await request(`/projects/${pid(nwoOf(owner, repo))}/repository/commits?ref_name=${encodeURIComponent(ref)}${query}&per_page=${count}&page=${page}`, { token });
   return batch.map(commitEntry);
 }
 
-/** The commits of `ref` that changed one file, newest first (the part history; `offset` is a multiple of `count`). */
-async function fileCommits(owner, repo, ref, path, offset, count, token = null) {
-  const page = Math.floor(offset / count) + 1;
-  const batch = await request(`/projects/${pid(nwoOf(owner, repo))}/repository/commits?ref_name=${encodeURIComponent(ref)}&path=${encodeURIComponent(path)}&per_page=${count}&page=${page}`, { token });
-  return batch.map(commitEntry);
-}
+/** The commits of `ref` that changed one file, newest first (the part history). */
+const fileCommits = (owner, repo, ref, path, offset, count, token = null) => commits(owner, repo, ref, offset, count, token, `&path=${encodeURIComponent(path)}&first_parent=true`);
 
 /**
  * A merge request. Its head commit is read in this project even when it comes

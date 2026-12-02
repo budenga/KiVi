@@ -502,6 +502,18 @@ here; the user decides). The web pages are the desktop pages without `window.__T
   and diffs cached in memory by blob (local) or commit SHA (forge), failures never.
   `git_log`'s `file` filter keeps commits whose blob differs from every parent and returns
   `blob`; revwalk order is topological then time (stable for same-second commits).
+  Renames are followed in local copies (`renamed_from`: git2 similarity ≥ 50 % between a commit
+  and its first parent where the file is new at its name, like `git log --follow`): every
+  commit carries `path` / `parent_path` (JS: `file` / `parentFile`, relative to the open
+  folder), the history reads the older versions under the older name. Forge sources
+  (`/commits?path=`) don't follow renames. Each commit also carries `parent_blob`, so the version
+  to compare with is read once (the neighbouring entry holds the same blob), and repository
+  paths (`repoFile`, `parentRepoFile`) so a rename from outside the open folder still reads;
+  a rename only counts between files of the same extension. Known and left: net history
+  doesn't show a file's whole-file creation/deletion (parts and PCB nets do), a renamed net's
+  older history is under its old name, GitHub's list isn't first-parent (GitLab's is),
+  `Sort::TOPOLOGICAL` walks all history before the first commit of a page. Matching parts by UUID across a re-annotation
+  is not done (the history of a part ends where its reference changed).
 
 ## Local copies and git
 
