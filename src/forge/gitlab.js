@@ -64,7 +64,7 @@ function gitlabError(status, data, what, headers = null) {
     const wait = Number(headers?.get?.("retry-after"));
     const when = wait > 0 ? ` (again in ${wait < 90 ? `${Math.ceil(wait)} s` : `${Math.ceil(wait / 60)} min`})` : "";
     // Signed out, gitlab.com counts every request from this computer's address together.
-    msg = `API rate limit reached${when} — signing in to GitLab gives a much higher limit`;
+    msg = globalThis.__KIVI_WEB__ ? `API rate limit reached${when}: try again later, or use the desktop app, which signs in` : `API rate limit reached${when} — signing in to GitLab gives a much higher limit`;
   }
   else if (status === 401) msg = what ? "GitLab ended the sign-in; sign in again" : msg;
   else if (what && (status === 403 || status === 404)) msg += ` — your account needs access to ${what} (Reporter for issues, Developer for merge requests)`;

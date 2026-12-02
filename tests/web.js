@@ -12,6 +12,11 @@ const check = (got, want, msg) => {
 check(viewerHref("greatscottgadgets/hackrf"), "index.html#gh=greatscottgadgets%2Fhackrf", "owner/repo → GitHub");
 check(viewerHref("  greatscottgadgets/hackrf.git "), "index.html#gh=greatscottgadgets%2Fhackrf", "trimmed, .git dropped");
 check(viewerHref("https://github.com/greatscottgadgets/hackrf/tree/master/hardware"), "index.html#gh=https%3A%2F%2Fgithub.com%2Fgreatscottgadgets%2Fhackrf%2Ftree%2Fmaster%2Fhardware", "a GitHub tree address goes in as typed");
+check(viewerHref("https://github.com/o/r/pull/12"), "diff.html#gh=o%2Fr&pr=12", "a pull request address opens the diff");
+check(viewerHref("o/r#7"), "diff.html#gh=o%2Fr&pr=7", "owner/repo#N opens the diff");
+check(viewerHref("https://gitlab.com/g/s/p/-/merge_requests/3"), "diff.html#gl=g%2Fs%2Fp&pr=3", "a merge request address opens the diff");
+check(viewerHref("../x"), null, "dot segments are refused");
+check(viewerHref("o/.."), null, "dot segments are refused (end)");
 check(viewerHref("github.com/a/b"), "index.html#gh=https%3A%2F%2Fgithub.com%2Fa%2Fb", "a scheme-less address gets https://");
 check(viewerHref("https://gitlab.com/riglol/lapod"), "index.html#gl=https%3A%2F%2Fgitlab.com%2Friglol%2Flapod", "GitLab address → gl=");
 check(viewerHref("group/sub/project"), "index.html#gl=group%2Fsub%2Fproject", "group/sub/project → GitLab");

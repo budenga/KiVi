@@ -5,8 +5,14 @@
 
 document.documentElement.dataset.web = "1";
 
-const isViewer = /(^|\/)(index\.html)?$/.test(location.pathname);
-if (isViewer && !location.hash.slice(1)) location.replace("start.html");
+// Both pages need a repository in their address; without one (or with a desktop-only link: folder=, local=) the
+// landing page explains. Nothing else runs on this page then.
+const hash = location.hash.slice(1);
+const isViewerOrDiff = /(^|\/)(index\.html|diff\.html)?$/.test(location.pathname);
+if (isViewerOrDiff && !/(^|&)g[hl]=/.test(hash)) {
+  location.replace(`start.html${/(^|&)(folder|local)=/.test(hash) ? "?desktop=1" : ""}`);
+  throw new Error("redirecting to the start page"); // stops this module: nothing below belongs on a page that is leaving
+}
 
 const banner = document.createElement("div");
 banner.className = "web-banner";
@@ -32,4 +38,16 @@ new MutationObserver((muts) => muts.some((m) => m.addedNodes.length) && later())
 window.addEventListener("kivi:signin", later);
 
 // No composer in the web build: the comment button stays hidden (web.css) and comment mode can't be switched on, by the button or the C key.
-document.addEventListener("keydown", (e) => e.key === "c" && !e.target.closest?.("input, textarea, select, dialog") && e.stopImmediatePropagation(), true);
+document.addEventListener("keydown", (e) => e.key === "c" && !e.ctrlKey && !e.metaKey && !e.altKey && !e.target.closest?.("input, textarea, select, dialog, [contenteditable]") && e.stopImmediatePropagation(), true);
+
+// A repository that couldn't be opened (private, mistyped, rate limited): the toast goes away, this stays.
+window.addEventListener("kivi:open-failed", (e) => {
+  const msg = String(e.detail?.message ?? "");
+  const box = document.querySelector(".web-error") ?? document.body.appendChild(Object.assign(document.createElement("div"), { className: "web-error", role: "alert" }));
+  const notFound = /\b404\b/.test(msg);
+  box.textContent = "";
+  const p = document.createElement("p");
+  p.textContent = notFound ? "Not found, or private: the web viewer reads public repositories only. Check the address, or use the desktop app for private ones." : `Couldn't open it: ${msg}`;
+  const a = Object.assign(document.createElement("a"), { href: "start.html", textContent: "Open another" });
+  box.append(p, a);
+});

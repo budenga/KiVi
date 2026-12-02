@@ -66,6 +66,8 @@ class App {
     } catch (e) {
       this.busy(null);
       toast(e.message, true);
+      // The web build has no gallery to go back to: say what happened on the page itself.
+      if (globalThis.__KIVI_WEB__) window.dispatchEvent(new CustomEvent("kivi:open-failed", { detail: { message: e.message } }));
     }
   }
 

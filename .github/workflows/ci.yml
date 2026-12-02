@@ -151,6 +151,7 @@ jobs:
   pages:
     name: Deploy web viewer (GitHub Pages)
     needs: [web, test]
+    # Branches are limited by the github-pages environment's own rules (Settings → Environments), not here: the owner decides which branch may publish.
     if: vars.KIVI_PAGES == 'true' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-24.04
     timeout-minutes: 10

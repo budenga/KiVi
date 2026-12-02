@@ -3,9 +3,11 @@
 .web-banner strong { color: var(--text, #e6edf3); font-weight: 600; }
 .web-banner a { color: var(--accent, #f0a63b); }
 .web-banner button { margin-left: auto; }
+.web-error { margin: 24px auto; max-width: 560px; padding: 14px 16px; border: 1px solid var(--border, #30363d); border-radius: 6px; font-size: 14px; }
+.web-error a { color: var(--accent, #f0a63b); }
 [data-web] #comment-mode, [data-web] .cm-fab { display: none !important; }
 body.start { overflow: auto; }
-.start-main { max-width: 640px; margin: 48px auto; padding: 0 16px; }
+.start-main { display: block; flex: 0 0 auto; max-width: 640px; margin: 48px auto; padding: 0 16px; }
 .start-main h1 { font-size: 24px; margin: 0 0 8px; }
 .start-form { margin: 24px 0 12px; }
 .start-form .row { display: flex; gap: 8px; }
