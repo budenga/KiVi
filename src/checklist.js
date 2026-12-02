@@ -293,3 +293,18 @@ export function setItem(body, text, done, hint = 0) {
 export function visibleChecklist(body) {
   return String(body ?? "").replace(MARKER, "").replace(FOOTER, "").trim();
 }
+
+/**
+ * Templates from a repository's template folder: the first 20 `.md` entries of `names`
+ * read through `readText(name)` (a failed read counts as empty) and parsed.
+ * @param {string[]} names  file names in the folder
+ * @param {(name: string) => Promise<string>} readText
+ */
+export async function readTemplates(names, readText) {
+  const out = [];
+  for (const name of names.filter((n) => /\.md$/i.test(n)).slice(0, 20)) {
+    const t = parseTemplate(name.replace(/\.md$/i, ""), await readText(name).catch(() => ""));
+    if (t) out.push(t);
+  }
+  return out;
+}

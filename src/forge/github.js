@@ -9,7 +9,7 @@
 
 import { COMPARED, SOURCE_FILES } from "../project.js";
 import { ISSUE_LABEL, LABEL_COLOUR, LABEL_DESCRIPTION, closingNumbers, comment, encodeBody, issueThread } from "../review.js";
-import { TEMPLATE_DIR, decodeChecklist, isChecklist, parseTemplate } from "../checklist.js";
+import { TEMPLATE_DIR, decodeChecklist, isChecklist, readTemplates } from "../checklist.js";
 
 const API = "https://api.github.com";
 const WEB = "https://github.com";
@@ -764,13 +764,8 @@ async function checklistTemplates(owner, repo, ref, token = null) {
     throw e;
   }
   const src = new GitHubSource({ owner, repo, ref, token });
-  const files = (Array.isArray(list) ? list : []).filter((f) => f.type === "file" && /\.md$/i.test(f.name)).slice(0, 20);
-  const out = [];
-  for (const f of files) {
-    const t = parseTemplate(f.name.replace(/\.md$/i, ""), await src.readText(f.path).catch(() => ""));
-    if (t) out.push(t);
-  }
-  return out;
+  const names = (Array.isArray(list) ? list : []).filter((f) => f.type === "file").map((f) => f.name);
+  return readTemplates(names, (name) => src.readText(`${TEMPLATE_DIR}/${name}`));
 }
 
 /** "7/15" data for a pull request row: {done, total} or null (no checklist). One request unless it has many comments. */
