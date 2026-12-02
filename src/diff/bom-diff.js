@@ -18,6 +18,12 @@ const vfKey = (p) => `vf:${String(p.value ?? "").trim()}|${norm(p.footprint)}`; 
 const sorted = (xs) => [...xs].sort(refCompare);
 const uniq = (xs) => [...new Set(xs)];
 
+/** One attribute changed on reference `r`: a table row and a summary phrase. */
+function refChange(rows, fields, r, name, x, y) {
+  rows.push([`${r} ${name}`, x || "—", y || "—"]);
+  fields.push(`${r} ${name} ${x || "—"} → ${y || "—"}`);
+}
+
 /**
  * @param {object[]|null} partsA  parts before (null/[] if the project is new)
  * @param {object[]|null} partsB  parts after
@@ -71,9 +77,8 @@ export function diffBom(partsA, partsB, opts = {}) {
   // A line whose references all exist on the other side too is a field change of parts that stayed
   // (one of two identical resistors got another MPN), not a part that came or went.
   const stayed = (l, other) => l.refs.every((r) => other.has(r));
-  const keptRemoved = [];
   for (let i = removedLines.length - 1; i >= 0; i--) {
-    if (stayed(removedLines[i], byRefB) && !opts.excludedB?.has(removedLines[i].refs[0])) keptRemoved.push(...removedLines.splice(i, 1)); // reported from the line it moved to
+    if (stayed(removedLines[i], byRefB) && !opts.excludedB?.has(removedLines[i].refs[0])) removedLines.splice(i, 1); // reported from the line it moved to
   }
   const changes = [];
   for (let i = leftB.length - 1; i >= 0; i--) {
@@ -84,16 +89,12 @@ export function diffBom(partsA, partsB, opts = {}) {
     for (const r of b.refs) {
       const x = byRefA.get(r), y = byRefB.get(r);
       for (const [name, get] of [["MPN", mpnOf], ["manufacturer", manufacturerOf], ["value", (p) => p.value], ["footprint", (p) => p.footprint]]) {
-        if (norm(get(x)) !== norm(get(y)) || (name === "value" && get(x) !== get(y))) {
-          rows.push([`${r} ${name}`, get(x) || "—", get(y) || "—"]);
-          fields.push(`${r} ${name} ${get(x) || "—"} → ${get(y) || "—"}`);
-        }
+        if (norm(get(x)) !== norm(get(y)) || (name === "value" && get(x) !== get(y))) refChange(rows, fields, r, name, get(x), get(y));
       }
     }
     if (!fields.length) continue;
     changes.push({ kind: "modified", type: "bom", label: lineLabel(b), detail: fields.join("; "), fields, rows, refs: b.refs, before: publicLine(lines(b.refs.map((r) => byRefA.get(r))).values().next().value), after: publicLine(b), qtyBefore: b.refs.length, qtyAfter: b.refs.length });
   }
-  void keptRemoved;
   const ctx = { refsA: new Set((partsA ?? []).map((p) => p.ref)), refsB: new Set((partsB ?? []).map((p) => p.ref)), excludedA: opts.excludedA, excludedB: opts.excludedB };
   for (const [a, b] of pairs) {
     const c = compareLines(a, b, ctx);
@@ -170,10 +171,7 @@ function compareLines(a, b, ctx = {}) {
     const x = pa.get(r);
     if (!x) continue;
     for (const [name, get] of [["value", (p) => p.value], ["footprint", (p) => p.footprint]]) {
-      if (get(x) !== get(y)) {
-        rows.push([`${r} ${name}`, get(x) || "—", get(y) || "—"]);
-        fields.push(`${r} ${name} ${get(x) || "—"} → ${get(y) || "—"}`);
-      }
+      if (get(x) !== get(y)) refChange(rows, fields, r, name, get(x), get(y));
     }
   }
   if (!pa.size || ![...pb.keys()].some((r) => pa.has(r))) {
