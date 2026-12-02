@@ -20,7 +20,7 @@ import { listAccounts } from "./accounts-logic.js";
 import { buildCustomApps, clientIdLooksOdd, normaliseSlug, privateAppNote } from "./signin-app.js";
 import { ICONS } from "./icons.js";
 import { checkNow, initUpdates, openUpdateDialog, updateState } from "./updates.js";
-import { appInstallUrl, chooseForge, inspectKicad, linkKicad, OPEN_SETTINGS_HINT, pickFolder, signInApp, signInTo, signOut as signOutOf, switchAccount } from "./tauri.js";
+import { appInstallUrl, chooseForge, inspectKicad, linkKicad, migrateKicadLink, OPEN_SETTINGS_HINT, pickFolder, signInApp, signInTo, signOut as signOutOf, switchAccount } from "./tauri.js";
 
 // Where KiCad usually is, as the path box's example and the folder picker's start.
 const KICAD_HINT = /Windows/.test(navigator.userAgent)
@@ -109,6 +109,7 @@ function accountMenu(face, sections, footer, dot = "") {
  * @returns {{renderAccount(): Promise<void>, signIn(): Promise<void>}}
  */
 export function initHeader({ homeLinks = true, onAccountChange = () => location.reload() } = {}) {
+  migrateKicadLink(); // a KiCad linked by an earlier version: handed to the app once
   const actions = $(".top-actions");
   if (homeLinks) {
     const nav = document.createElement("nav");

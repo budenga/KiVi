@@ -143,5 +143,40 @@ class Comment(unittest.TestCase):
         self.assertIn("**DRC**: 15 new", out)  # no base report: everything is new
 
 
+class RealReportShapes(unittest.TestCase):
+    """What kicad-cli 10 really writes (checked against 10.0.1): `excluded: true`, ERC positions in mm/100, ignored_checks."""
+
+    def rep(self, **extra):
+        return {"kicad_version": "10.0.1", "violations": [], "unconnected_items": [], "schematic_parity": [], **extra}
+
+    def via(self, **kw):
+        return {"type": "via_dangling", "severity": "warning", "description": "Via is not connected",
+                "items": [{"description": "Via [GND] on F.Cu - B.Cu", "pos": {"x": 10, "y": 10}, "uuid": "u1"}], **kw}
+
+    def test_excluded_flag(self):
+        live = kc.parse_report(self.rep(violations=[self.via()]), "drc")
+        excl = kc.parse_report(self.rep(violations=[self.via(excluded=True)]), "drc")
+        self.assertEqual(excl[0]["severity"], "exclusion")
+        self.assertEqual(len(kc.diff_checks(live, excl)["added"]), 0)
+        self.assertEqual(len(kc.diff_checks(excl, live)["added"]), 1)
+
+    def test_erc_positions_are_scaled_for_kicad_10_only(self):
+        sheets = lambda ver: {"kicad_version": ver, "sheets": [{"path": "/", "violations": [{"type": "t", "severity": "error", "description": "x", "items": [{"description": "d", "pos": {"x": 0.5969, "y": 1}}]}]}]}
+        self.assertAlmostEqual(kc.parse_report(sheets("10.0.1"), "erc")[0]["items"][0]["x"], 59.69)
+        self.assertEqual(kc.parse_report(sheets("9.0.2"), "erc")[0]["items"][0]["x"], 0.5969)
+
+    def test_ignored_rule_is_not_a_fix(self):
+        a = kc.parse_report(self.rep(violations=[self.via()]), "drc")
+        b = kc.parse_report(self.rep(ignored_checks=[{"key": "via_dangling", "description": "x"}]), "drc")
+        self.assertEqual(len(kc.diff_checks(a, b)["fixed"]), 0)
+
+    def test_look_alikes_pair_by_uuid(self):
+        v = lambda u, x: self.via(items=[{"description": "Via [GND]", "pos": {"x": x, "y": 10}, "uuid": u}])
+        a = kc.parse_report(self.rep(violations=[v("a", 10)]), "drc")
+        b = kc.parse_report(self.rep(violations=[v("a", 10), v("b", 80)]), "drc")
+        added = kc.diff_checks(a, b)["added"]
+        self.assertEqual([i["uuid"] for x in added for i in x["items"]], ["b"])
+
+
 if __name__ == "__main__":
     unittest.main()

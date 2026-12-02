@@ -46,6 +46,7 @@ fn version(program: &Path) -> Result<String, String> {
     let cli = program.with_file_name(format!("kicad-cli{EXE}"));
     let mut cmd = Command::new(&cli);
     cmd.arg("version").stdin(Stdio::null());
+    clean_env(&mut cmd); // the same environment allowlist as the checks: a program found by a path the page gave is run bare
     outside_appimage(&mut cmd);
     #[cfg(windows)]
     {
@@ -232,6 +233,12 @@ fn library_stamp(version: &str, config: Option<&Path>) -> String {
     out
 }
 
+/// Whether the app has a KiCad linked on its side (the page's own settings may predate that): its program, or None.
+#[tauri::command]
+pub fn kicad_linked(app: tauri::AppHandle) -> Option<String> {
+    linked_program(&app).ok()
+}
+
 /// Open a project (`.kicad_pro`) in the linked KiCad, without waiting for it.
 #[tauri::command]
 pub fn kicad_open(app: tauri::AppHandle, project: String) -> Result<(), String> {
@@ -357,6 +364,9 @@ impl Scratch {
             if !seen.insert(f.path.to_lowercase()) {
                 return Err(format!("{}: listed twice (names differ only in case)", f.path));
             }
+            if let Some(value) = external_reference(&f.path, &f.text) {
+                return Err(format!("{}: refers to a file outside the project ({value}); only a project's own files are run through kicad-cli", f.path));
+            }
             let full = scratch.0.join(&rel);
             if let Some(parent) = full.parent() {
                 std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -365,6 +375,51 @@ impl Scratch {
         }
         Ok(scratch)
     }
+}
+
+/// A file reference inside a design file that leads out of the project: a sheet file or 3D model or library
+/// path that is absolute, climbs with `..`, or expands an environment variable. kicad-cli follows such a
+/// reference on this computer (an untrusted pull request could make it plot a private design of the user's
+/// into a PDF or report), so a project that has one isn't run. KiCad's own library variables
+/// (`${KICAD8_3DMODEL_DIR}`) and `${KIPRJMOD}` are fine.
+pub(crate) fn external_reference(path: &str, text: &str) -> Option<String> {
+    let lower = path.to_ascii_lowercase();
+    let design = lower.ends_with(".kicad_sch") || lower.ends_with(".kicad_pcb") || lower.ends_with("sym-lib-table") || lower.ends_with("fp-lib-table");
+    if !design {
+        return None;
+    }
+    // The quoted string that follows each of these (a sheet's file, a library's uri, a 3D model).
+    for key in ["\"Sheetfile\"", "\"Sheet file\"", "(uri ", "(model ", "(file "] {
+        let mut rest = text;
+        while let Some(i) = rest.find(key) {
+            rest = &rest[i + key.len()..];
+            let after = rest.trim_start();
+            let Some(inner) = after.strip_prefix('"') else { continue };
+            let Some(end) = inner.find('"') else { break };
+            let value = &inner[..end];
+            if reaches_outside(value) {
+                return Some(value.chars().take(120).collect());
+            }
+        }
+    }
+    None
+}
+
+fn reaches_outside(value: &str) -> bool {
+    let v = value.trim();
+    if v.is_empty() {
+        return false;
+    }
+    if let Some(var) = v.strip_prefix("${") {
+        let name = var.split('}').next().unwrap_or("");
+        // KiCad's own variables and the project folder; any other variable is the environment's word.
+        if !(name == "KIPRJMOD" || name.starts_with("KICAD")) {
+            return true;
+        }
+        return v.split(['/', '\\']).any(|s| s == "..");
+    }
+    let drive = v.len() >= 2 && v.as_bytes()[1] == b':';
+    v.starts_with('/') || v.starts_with('\\') || v.starts_with('~') || drive || v.contains("${") || v.split(['/', '\\']).any(|s| s == "..")
 }
 
 /// Remove `kivi-cli-*` folders older than a day (left by a run that was killed).
@@ -629,6 +684,24 @@ mod tests {
         assert_eq!(library_stamp("10.0.6", None), none);
         assert_ne!(library_stamp("10.0.7", None), none);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn references_that_leave_the_project_are_refused() {
+        let sch = |v: &str| format!("(kicad_sch (sheet (property \"Sheetfile\" \"{v}\")))");
+        for bad in ["/Users/me/other/secret.kicad_sch", "../other/x.kicad_sch", "sub/../../x.kicad_sch", "C:/x.kicad_sch", "${HOME}/x.kicad_sch", "~/x.kicad_sch", "${KIPRJMOD}/../x.kicad_sch"] {
+            assert!(external_reference("a.kicad_sch", &sch(bad)).is_some(), "{bad}");
+        }
+        for ok in ["power.kicad_sch", "sheets/usb.kicad_sch", "${KIPRJMOD}/usb.kicad_sch"] {
+            assert!(external_reference("a.kicad_sch", &sch(ok)).is_none(), "{ok}");
+        }
+        assert!(external_reference("b.kicad_pcb", "(footprint (model \"/etc/x.step\"))").is_some());
+        assert!(external_reference("b.kicad_pcb", "(footprint (model \"${KICAD10_3DMODEL_DIR}/Resistor_SMD.3dshapes/R.step\"))").is_none());
+        assert!(external_reference("fp-lib-table", "(fp_lib_table (lib (name x)(uri \"${HOME}/lib.pretty\")))").is_some());
+        assert!(external_reference("fp-lib-table", "(fp_lib_table (lib (name x)(uri \"${KICAD10_FOOTPRINT_DIR}/Resistor_SMD.pretty\")))").is_none());
+        assert!(external_reference("notes.txt", "(model \"/etc/x\")").is_none(), "only design files are read");
+        let err = Scratch::with_files(&[ProjectFile { path: "a.kicad_sch".into(), text: sch("/Users/x/y.kicad_sch") }]).err().unwrap();
+        assert!(err.contains("outside the project"), "{err}");
     }
 
     #[test]

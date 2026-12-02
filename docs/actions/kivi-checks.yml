@@ -23,6 +23,11 @@ on:
       - "**.kicad_sch"
       - "**.kicad_pcb"
       - "**.kicad_dru"
+      - "**.kicad_wks"
+      - "**.kicad_sym"
+      - "**.kicad_mod"
+      - "**/sym-lib-table"
+      - "**/fp-lib-table"
 
 # One run at a time per pull request, so two runs can't each create the comment.
 concurrency:
@@ -64,8 +69,9 @@ jobs:
           find . -name '*.kicad_pro' -not -path './.git/*' | sort > ../out/projects.txt
           while read -r pro; do
             dir=$(dirname "$pro"); name=$(basename "$pro" .kicad_pro)
-            project="${dir#./}/$name"
-            slug=$(echo "$project" | tr '/ ' '__')
+            # A project at the repository root has no folder: "./name" would give a hidden file name that upload-artifact skips.
+            if [ "$dir" = "." ]; then project="$name"; else project="${dir#./}/$name"; fi
+            slug="p_$(echo "$project" | tr '/ ' '__')"
             args=(); broken=""
             for side in base head; do
               root=../$side/$dir
@@ -124,7 +130,8 @@ jobs:
               const id = body.split("\n", 1)[0]; // <!-- kivi-checks:<project> -->
               // Without a real marker line the file isn't one of ours: never match or write an unrelated comment.
               if (!/^<!-- kivi-checks(:[^>]*)? -->$/.test(id) || body.trim().length < 20) continue;
-              const old = existing.find((c) => c.body?.split("\n", 1)[0] === id);
+              // Only this workflow's own earlier comment: a person's comment that starts the same way is left alone.
+              const old = existing.find((c) => c.user?.login === "github-actions[bot]" && c.body?.split("\n", 1)[0] === id);
               if (old) await github.rest.issues.updateComment({ owner, repo, comment_id: old.id, body });
               else await github.rest.issues.createComment({ owner, repo, issue_number, body });
             }

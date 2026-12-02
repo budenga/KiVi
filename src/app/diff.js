@@ -212,7 +212,7 @@ class DiffApp {
       } else this.store.close();
       const first = cmp.files.find((f) => f.path === initialFile) ?? cmp.files[0];
       await this.showFile(first);
-      if (this.checksApi) this.addChecksEntries(cmp).catch((e) => console.warn("checks:", e));
+      if (this.checksApi && !cmp.checksAdded) this.addChecksEntries(cmp).catch((e) => console.warn("checks:", e));
     } catch (e) {
       console.error(e);
       toast(e.message, true);
@@ -239,6 +239,12 @@ class DiffApp {
     const current = this.file;
     this.renderFileList();
     for (const b of document.querySelectorAll("#file-list button")) b.toggleAttribute("aria-current", cmp.files[Number(b.dataset.file)] === current);
+    // The list was rebuilt without its change counts: put back those already known.
+    for (const fl of cmp.files) {
+      const res = this.cache.get(fl.path);
+      const cnt = $(`#cnt-${cmp.files.indexOf(fl)}`);
+      if (res?.diff?.summary && cnt) cnt.textContent = String(res.diff.summary.added + res.diff.summary.removed + res.diff.summary.modified);
+    }
   }
 
   /** A project's KiCad files on one side, paths relative to its folder: {files, entry}. */
@@ -252,7 +258,16 @@ class DiffApp {
     const inDir = (p) => (dir ? p.startsWith(`${dir}/`) : true);
     const entry = findProjects(list.filter(inDir)).find((e) => e.pro === pro) ?? null;
     const wanted = list.filter((p) => inDir(p) && (/\.kicad_(pro|sch|pcb|dru)$/i.test(p) || LIBS.test(p) || /(^|\/)(sym|fp)-lib-table$/.test(p)));
-    const files = await Promise.all(wanted.map(async (p) => ({ path: dir ? p.slice(dir.length + 1) : p, text: await src.readText(p) })));
+    // A few at a time: a project with big libraries must not fire thousands of requests at once.
+    const files = [];
+    let next = 0;
+    await Promise.all(Array.from({ length: Math.min(8, wanted.length) }, async () => {
+      while (next < wanted.length) {
+        const p = wanted[next++];
+        files.push({ path: dir ? p.slice(dir.length + 1) : p, text: await src.readText(p) });
+      }
+    }));
+    files.sort((a, b) => (a.path < b.path ? -1 : 1));
     return { files, entry };
   }
 
