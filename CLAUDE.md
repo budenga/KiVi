@@ -497,7 +497,11 @@ README doesn't: conventions, environment and pitfalls.
 
 ## ERC/DRC checks
 
-- `kicad.rs` `kicad_check(program, files, kind, target)`: the page hands over the
+- `kicad.rs` `kicad_check(files, kind, target)`: the program is **not** taken from the page:
+  `kicad_link` (Settings → Save, via `linkKicad` in tauri.js) writes it to
+  `linked-kicad.json` in the app's config folder and `kicad_check`, `kicad_open` (and the
+  fab commands) read it from there (`linked_program`, re-checked with `find_program`; an
+  unlinked or pre-existing link says to press Save once). The page hands over the
   project's design files as text (`{path, text}`, `.kicad_pro/sch/pcb/dru/wks`,
   `sym-lib-table`, `fp-lib-table` only; `safe_rel` rejects absolute, `..`, `.`,
   empty, backslash and drive paths), `Scratch` writes them to a fresh temp folder
@@ -532,7 +536,8 @@ README doesn't: conventions, environment and pitfalls.
 `{program, version, vars}`; version from `kicad-cli version`, so KiCad 7+; vars =
 the installation's `KICADn_3DMODEL_DIR`, the user's `KICADn_3RD_PARTY`, then
 `environment.vars` from `kicad_common.json`, then the process environment; only
-existing absolute folders) and `kicad_open` (program + `.kicad_pro` only; macOS
+existing absolute folders), `kicad_link` (inspects and remembers the program on the
+Rust side; an empty path unlinks) and `kicad_open` (the linked program + `.kicad_pro` only; macOS
 through `open -a`). Settings key `kicad` (account.js, re-inspected each time
 Settings opens). Children are started with the AppImage launcher's environment
 removed (`outside_appimage`: entries pointing into `$APPDIR`, and its forced

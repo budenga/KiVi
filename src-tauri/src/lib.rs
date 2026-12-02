@@ -289,6 +289,7 @@ pub fn run() {
             scan_kicad_folder,
             read_kicad_file,
             kicad::kicad_inspect,
+            kicad::kicad_link,
             kicad::kicad_open,
             kicad::kicad_check,
             git::git_info,

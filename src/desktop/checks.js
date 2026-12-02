@@ -14,7 +14,7 @@ export function checksApi() {
     run(kind, files, target) {
       const k = linkedKicad();
       if (!k) return Promise.reject(new Error("Link KiCad in Settings first"));
-      return invoke("kicad_check", { program: k.program, files, kind, target });
+      return invoke("kicad_check", { files, kind, target });
     },
   };
 }
