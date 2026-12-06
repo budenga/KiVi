@@ -33,9 +33,18 @@ git2 = { version = "0.20", default-features = false, features = ["vendored-libgi
 notify = "6"
 notify-debouncer-mini = "0.4"
 
+# Tokens in the OS credential store (secrets.rs): macOS Keychain, Windows
+# Credential Manager, Linux Secret Service (the dbus stack is already in the
+# build for the tray; "crypto-rust" avoids OpenSSL, like reqwest's rustls).
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3", default-features = false, features = ["apple-native"] }
+[target.'cfg(target_os = "windows")'.dependencies]
+keyring = { version = "3", default-features = false, features = ["windows-native"] }
+
 # The folder chooser through the desktop portal (picker.rs). The same GTK as Tauri's.
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.18"
+keyring = { version = "3", default-features = false, features = ["sync-secret-service", "crypto-rust"] }
 
 [profile.release]
 codegen-units = 1
