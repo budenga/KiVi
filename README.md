@@ -19,7 +19,9 @@ change as easy to review as a code change.
   one `.dmg` on macOS.
 - **No account needed to play around.** Public repositories work signed out;
   sign in to GitHub or GitLab (one at a time) for private repositories and the
-  full review features.
+  full review features. Your sign-in tokens stay in your system's credential
+  store (Keychain, Credential Manager or Secret Service), not in a file KiVi
+  writes.
 - **You are in control of access.** GitHub sign-in uses a GitHub App with
   fine-grained permissions, and you choose which repositories it can read;
   GitLab sign-in uses an OAuth application. Install KiVi's GitHub App on the
@@ -241,8 +243,6 @@ The [user guide](docs/README.md) covers every feature in detail:
 
 ## Not done yet
 
-- The tokens and refresh tokens are kept in the app's local storage; a release
-  should keep them in the OS keychain, at least the long-lived refresh token.
 - Code signing, notarisation, file associations.
 
 ---
@@ -280,9 +280,11 @@ image, which can keep it busy. Tauri doesn't cross-compile. The pages
 are plain ES modules with no build step; `tools/build_web.py` (run by Tauri)
 copies them to `dist/web`.
 
-Settings and sign-in are kept per user (`%LOCALAPPDATA%\app.kivi.desktop` on
+Settings are kept per user (`%LOCALAPPDATA%\app.kivi.desktop` on
 Windows, `~/.local/share/app.kivi.desktop` on Linux,
-`~/Library/WebKit/app.kivi.desktop` on macOS), not next to the program.
+`~/Library/WebKit/app.kivi.desktop` on macOS), not next to the program; the
+sign-in tokens are in the system credential store (see *Where KiVi keeps your
+sign-in* in docs/README.md).
 The Windows `.exe` needs the WebView2 runtime, which is part of Windows 11 and
 comes with Edge updates on Windows 10 (otherwise get the *Evergreen* runtime
 from Microsoft).
@@ -394,6 +396,7 @@ gjs -m tests/gitlab.js
 gjs -m tests/models.js
 gjs -m tests/updates.js          # when an update check is due, which update is shown
 gjs -m tests/signin-app.js       # which sign-in app is used, sign-out on a change, not-found messages
+gjs -m tests/secrets.js          # splitting an account between settings and the credential store
 python3 -m unittest tests/test_update_manifest.py   # the updater's latest.json
 cargo test --manifest-path src-tauri/Cargo.toml --lib   # Rust side: model folders, git (needs dist/web: run tools/build_web.py once)
 
