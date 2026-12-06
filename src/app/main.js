@@ -494,6 +494,7 @@ function escapeHtml(s) {
 }
 
 window.kivi = new App();
+window.dispatchEvent(new Event("kivi:page")); // desktop.js waits for it (ui.js's start-up await can let it run first)
 
 /** The project a repository file belongs to: its board or root sheet, else the deepest project folder holding it. */
 function projectOfFile(projects, file) {

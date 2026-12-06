@@ -159,6 +159,7 @@
 .prefs-pane[hidden] { display: none; }
 .prefs-title { margin: 0; font-size: 18px; font-weight: 600; }
 .prefs-intro { margin: -8px 0 0; font-size: 13px; color: var(--muted); line-height: 1.5; }
+.prefs-intro:empty { display: none; }
 .prefs-group { display: flex; flex-direction: column; gap: 8px; }
 .prefs-group:focus { outline: none; }
 .prefs-group h4 { margin: 0 0 2px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.07em; color: var(--muted); }

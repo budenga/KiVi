@@ -14,7 +14,7 @@
 // Settings → KiCad links an installed KiCad (settings.kicad, from kicad_inspect):
 // "Open in KiCad" uses its program, and the 3D view its path variables.
 
-import { $, escapeHtml, settings, saveSettings, signedInForge, toast, tokenFor } from "../app/ui.js";
+import { $, escapeHtml, keychainProblem, settings, saveSettings, signedInForge, toast, tokenFor, tokensInKeychain } from "../app/ui.js";
 import { parseModelSource } from "../sources.js";
 import { FORGES, forge } from "../forge/index.js";
 import { buildCustomApps, clientIdLooksOdd, normaliseSlug, privateAppNote } from "./signin-app.js";
@@ -122,6 +122,7 @@ const SETTINGS_HTML = `
     </section>
     <section class="prefs-pane" role="tabpanel" id="set-pane-signin" aria-labelledby="set-tab-signin" data-pane="signin" hidden>
       <h3 class="prefs-title">Sign-in</h3>
+      <p class="prefs-intro" id="set-keychain-note" aria-live="polite"></p>
       <div class="prefs-group" id="set-signin-app" tabindex="-1">
         <h4>Sign-in app</h4>
         <p class="prefs-desc">Optional: sign in through your own app instead of KiVi's, so nobody else holds keys to your repositories. Changing the app signs you out of that forge.
@@ -283,6 +284,17 @@ export function initHeader({ homeLinks = true, onAccountChange = () => location.
   const showOwn = (f) => ((ownBox(f).closest(".own-app").querySelector(".own-app-fields").hidden = !ownBox(f).checked));
   for (const f of FORGES) ownBox(f).addEventListener("change", () => showOwn(f));
   async function showApps() {
+    const problem = keychainProblem();
+    $("#set-keychain-note").textContent =
+      problem === "refused"
+        ? "The system credential store refused your sign-in, so KiVi keeps it in its own storage."
+        : /didn't answer/.test(problem ?? "")
+          ? `${problem[0].toUpperCase()}${problem.slice(1)}, so this window started signed out.`
+          : tokensInKeychain()
+            ? "Your sign-in is kept in the system's credential store."
+            : problem
+              ? "This system has no credential store available, so KiVi keeps your sign-in in its own storage."
+              : "";
     for (const f of FORGES) {
       const own = settings().customApps?.[f.id];
       ownBox(f).checked = !!own?.clientId;

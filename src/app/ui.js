@@ -29,13 +29,39 @@ export function toast(msg, error = false) {
 const KEY = "kivi.settings";
 let memory = null; // used when localStorage is unavailable (private mode, sandboxed frames)
 
-export function settings() {
+// The desktop app's credential store, set once at start-up (see the end of this
+// file): tokens live there, settings hold the rest of each account.
+let vault = null;
+/** Whether tokens are kept in the OS credential store (desktop, when it's available). */
+export const tokensInKeychain = () => !!vault?.available;
+/** Why the credential store isn't used (null when it is, or in a plain browser). */
+export const keychainProblem = () => (vault && !vault.available ? vault.error : vault?.problem ? "refused" : null);
+/** Read a saved account's secret from the credential store when it's needed (a switch); true when it's there. */
+export const loadAccountSecret = async (name) => (vault?.available ? vault.load(name) : true);
+
+/** Settings as stored (accounts without the tokens kept in the credential store). */
+function rawSettings() {
   if (memory) return memory;
   try {
     return migrate(JSON.parse(localStorage.getItem(KEY) ?? "{}"));
   } catch {
     return {};
   }
+}
+
+function writeSettings(s) {
+  try {
+    localStorage.setItem(KEY, JSON.stringify(s));
+    memory = null;
+  } catch {
+    memory = s; // settings last for this page only
+  }
+}
+
+/** Settings, with the accounts' tokens joined in from the credential store. */
+export function settings() {
+  const s = rawSettings();
+  return vault?.available ? vault.join(s) : s;
 }
 
 /**
@@ -73,13 +99,9 @@ export function tokenFor(f = "github") {
   return settings().accounts?.[typeof f === "string" ? f : f.id]?.token ?? null;
 }
 
+/** Save settings; with a credential store, accounts' tokens go there and not into the stored copy. */
 export function saveSettings(s) {
-  try {
-    localStorage.setItem(KEY, JSON.stringify(s));
-    memory = null;
-  } catch {
-    memory = s; // settings last for this page only
-  }
+  writeSettings(vault?.available ? vault.strip(s) : s);
 }
 
 const CHEVRON = '<svg class="chev" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M6 3.5l4.5 4.5L6 12.5"/></svg>';
@@ -104,4 +126,16 @@ export function collapsible(head, body, expanded = false) {
 /** Natural sort for references: R2 < R10, U1A < U1B. */
 export function refCompare(a, b) {
   return String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: "base" });
+}
+
+// Desktop: open the credential store before any page code runs. This module is
+// imported by every page, so the top-level await here means tokens are in place
+// before the first request (a plain browser, and the headless tests, skip it).
+if (typeof window !== "undefined" && window.__TAURI__) {
+  try {
+    const { openVault } = await import("../desktop/secrets.js");
+    vault = await openVault({ getRaw: rawSettings, saveRaw: writeSettings, toast }, window.__kiviKeychainLimits); // limits: a test hook
+  } catch (e) {
+    console.warn("credential store unavailable:", e);
+  }
 }
