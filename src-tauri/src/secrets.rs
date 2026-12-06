@@ -57,7 +57,7 @@ pub(crate) fn check_account(account: &str) -> Result<(), String> {
         let ok = !l.is_empty()
             && l.len() <= 255
             && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.')
-            && (forge == "gitlab" || (l.len() <= 39 && !l.contains(['_', '.']) && !l.starts_with('-')));
+            && (forge == "gitlab" || (l.len() <= 39 && !l.contains('.') && !l.starts_with(['-', '_']) && !l.ends_with('-')));
         if !ok {
             return Err("not a valid account name".into());
         }
@@ -324,10 +324,10 @@ mod tests {
 
     #[test]
     fn only_known_forges_and_plausible_logins() {
-        for ok in ["github", "gitlab", "github:alice", "github:a-b-1", "gitlab:first.last_x"] {
+        for ok in ["github", "gitlab", "github:alice", "github:a-b-1", "github:name_corp", "gitlab:first.last_x", "gitlab:_x"] {
             assert!(check_account(ok).is_ok(), "{ok}");
         }
-        for bad in ["", "bitbucket", "github:", "github:-x", "github:a_b", "github:a.b", "github:a b", "github:../x", "github:a:b", "gitlab:a/b", "GitHub", ":x", "accounts"] {
+        for bad in ["", "bitbucket", "github:", "github:-x", "github:_x", "github:a-", "github:a.b", "github:a b", "github:../x", "github:a:b", "gitlab:a/b", "GitHub", ":x", "accounts"] {
             assert!(check_account(bad).is_err(), "{bad}");
         }
         assert!(check_account(&format!("github:{}", "a".repeat(40))).is_err());

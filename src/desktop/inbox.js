@@ -14,6 +14,7 @@
 import { $, escapeHtml, settings, saveSettings, tokenFor } from "../app/ui.js";
 import { FORGES, parseRepoKey, repoKey } from "../forge/index.js";
 import { initHeader } from "./account.js";
+import { makeGuard } from "./generation.js";
 import { ICONS } from "./icons.js";
 import { galleryRepos, initProjects, repoHasProjects } from "./projects.js";
 import { initCardZoom } from "./card-zoom.js";
@@ -134,7 +135,11 @@ async function checkKicadFiles(rows) {
   await Promise.all([worker(), worker(), worker(), worker()]);
 }
 
+const listsGuard = makeGuard();
+const issuesGuard = makeGuard();
+
 async function renderLists() {
+  const gen = listsGuard.start();
   const lists = $("#lists");
   const secs = sections("prs");
   if (!secs.length) {
@@ -142,6 +147,7 @@ async function renderLists() {
     return;
   }
   lists.innerHTML = secs.map((s, i) => `<h2>${escapeHtml(s.title)}</h2><ul class="pr-list" id="sec-${i}"><li class="muted">Loading…</li></ul>`).join("");
+  const uls = secs.map((_, i) => $(`#sec-${i}`)); // this render's own lists: a newer render replaces them
   const seen = new Set();
   const hasProjects = new Map(); // repository key → Promise<boolean>, once per refresh
   const removed = hidden();
@@ -151,12 +157,14 @@ async function renderLists() {
     return hasProjects.get(it.key);
   };
   for (const [i, s] of secs.entries()) {
-    const ul = $(`#sec-${i}`);
+    const ul = uls[i];
     const { items: all, errors } = await gather(s, (f, filter) => f.searchPullRequests(filter, tokenFor(f)));
+    if (listsGuard.stale(gen)) return; // another account is active now: these rows aren't its
     const found = all.filter((it) => !seen.has(it.url));
     for (const it of found) seen.add(it.url);
     // Only pull requests in repositories with KiCad projects.
     const flags = await Promise.all(found.map(keep));
+    if (listsGuard.stale(gen)) return;
     const items = found.filter((_, j) => flags[j]);
     const notes = errors.map((e) => `<li class="muted">${escapeHtml(e)}</li>`).join("");
     ul.innerHTML = items.length || notes ? items.map(prRow).join("") + notes : `<li class="muted">None</li>`;
@@ -193,6 +201,7 @@ function issueRow(it) {
 }
 
 async function renderIssues() {
+  const gen = issuesGuard.start();
   const lists = $("#issue-lists");
   const removed = hidden();
   const secs = sections("issues");
@@ -201,10 +210,12 @@ async function renderIssues() {
     return;
   }
   lists.innerHTML = secs.map((s, i) => `<h2>${escapeHtml(s.title)}</h2><ul class="pr-list" id="isec-${i}"><li class="muted">Loading…</li></ul>`).join("");
+  const uls = secs.map((_, i) => $(`#isec-${i}`));
   const seen = new Set();
   for (const [i, s] of secs.entries()) {
-    const ul = $(`#isec-${i}`);
+    const ul = uls[i];
     const { items: found, errors } = await gather(s, (f, filter) => f.searchIssues(filter, tokenFor(f)));
+    if (issuesGuard.stale(gen)) return; // another account is active now
     const items = found.filter((it) => !seen.has(it.url) && !removed.has(it.key.toLowerCase())).slice(0, 50);
     for (const it of items) seen.add(it.url);
     const notes = errors.map((e) => `<li class="muted">${escapeHtml(e)}</li>`).join("");

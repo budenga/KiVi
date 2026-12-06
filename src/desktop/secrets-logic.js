@@ -1,3 +1,5 @@
+import { savedKey } from "./accounts-logic.js";
+
 // How an account is split between settings (everything that isn't secret) and
 // the OS credential store (the tokens). Pure, no DOM and no Tauri: runs under
 // gjs and Node, like signin-app.js.
@@ -39,7 +41,7 @@ export const needsMigration = (acc) => !!acc?.token && !acc.inKeychain;
 /** Every account that has a credential-store entry: [entry name, account] (active `<forge>`, saved `<forge>:<login>`). */
 export function entries(s) {
   const out = Object.entries(s.accounts ?? {}).map(([id, acc]) => [id, acc]);
-  for (const [forge, by] of Object.entries(s.savedAccounts ?? {})) for (const [login, acc] of Object.entries(by ?? {})) out.push([`${forge}:${login}`, acc]);
+  for (const [forge, by] of Object.entries(s.savedAccounts ?? {})) for (const [login, acc] of Object.entries(by ?? {})) out.push([savedKey(forge, login), acc]);
   return out;
 }
 
@@ -49,7 +51,7 @@ const mapAccounts = (s, fn) => {
   if (s.savedAccounts) {
     out = {
       ...out,
-      savedAccounts: Object.fromEntries(Object.entries(s.savedAccounts).map(([f, by]) => [f, Object.fromEntries(Object.entries(by ?? {}).map(([l, acc]) => [l, fn(`${f}:${l}`, acc)]))])),
+      savedAccounts: Object.fromEntries(Object.entries(s.savedAccounts).map(([f, by]) => [f, Object.fromEntries(Object.entries(by ?? {}).map(([l, acc]) => [l, fn(savedKey(f, l), acc)]))])),
     };
   }
   return out;

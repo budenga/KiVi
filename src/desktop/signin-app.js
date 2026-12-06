@@ -32,18 +32,6 @@ export function pickApp({ custom, built, entered } = {}) {
 }
 
 /**
- * Whether a saved account must be signed out because the app that issued its
- * token isn't the one in use now. Accounts without a recorded app (earlier
- * versions) are left alone, and so is everything when no app is configured.
- * @param {{auth?: {clientId?: string}|null}|null|undefined} account
- * @param {string} effectiveClientId
- */
-export function mustSignOut(account, effectiveClientId) {
-  const had = account?.auth?.clientId;
-  return !!had && !!effectiveClientId && had !== effectiveClientId;
-}
-
-/**
  * The "private built-in app" explanation replaces the install step when the
  * App isn't installed anywhere, is the built-in one and GitHub says it's
  * private. Unknown (offline, rate limited) keeps the normal step.
@@ -104,3 +92,11 @@ export function privateAppNote({ source, isPublic }) {
   if (source === "custom" || source === "entered") return "GitHub says this app is private (or its URL name is wrong): only the account that owns it can install it, so for any other account GitHub shows “page not found”. To use it with other accounts, make it public (Any account) in its settings.";
   return "";
 }
+
+/**
+ * Warn before the code step when adding an account with an app GitHub says is
+ * private: only its owner can install it, so a different account would meet
+ * "page not found" at the install page.
+ * @param {{adding: boolean, isPublic: boolean|null}} a  `adding`: another account is already signed in
+ */
+export const needsPrivateAppWarning = ({ adding, isPublic }) => adding && isPublic === false;

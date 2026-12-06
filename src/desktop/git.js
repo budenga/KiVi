@@ -434,7 +434,8 @@ async function pushDialog(info) {
       try {
         result.hidden = false;
         result.classList.remove("git-error");
-        result.textContent = `Pushing to ${F}…`;
+        const as = settings().accounts?.[f.id]?.login; // the active account: it's the one whose token is sent
+        result.textContent = `Pushing to ${F}${as ? ` as ${as}` : ""}…`;
         const token = await ensureFreshToken(f);
         const branch = await invoke("git_push", { path: info.root, ...remoteArgs(r), token });
         const compare = f.web.compare(r.nwo, branch);
