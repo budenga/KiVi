@@ -18,10 +18,10 @@ change as easy to review as a code change.
 - **Nothing to install.** One `.AppImage` on Linux, one `.exe` on Windows,
   one `.dmg` on macOS.
 - **No account needed to play around.** Public repositories work signed out;
-  sign in to GitHub or GitLab (one at a time) for private repositories and the
-  full review features. Your sign-in tokens stay in your system's credential
-  store (Keychain, Credential Manager or Secret Service), not in a file KiVi
-  writes.
+  sign in to GitHub or GitLab (several accounts can be saved, one active at a time)
+  for private repositories and the full review features. Your sign-in tokens
+  stay in your system's credential store (Keychain, Credential Manager or
+  Secret Service), not in a file KiVi writes.
 - **You are in control of access.** GitHub sign-in uses a GitHub App with
   fine-grained permissions, and you choose which repositories it can read;
   GitLab sign-in uses an OAuth application. Install KiVi's GitHub App on the
@@ -193,7 +193,7 @@ lives only in KiVi:
    uncommitted changes the way a reviewer would.
 6. **Sign in** (account menu, top right, then GitHub or GitLab) to see your
    private repositories and the pull requests waiting for your review, and to
-   comment. KiVi is signed in to one of them at a time.
+   comment. You can save several accounts and switch between them; one is active at a time.
 
 ### Help us test it
 
@@ -395,8 +395,10 @@ gjs -m tests/review.js
 gjs -m tests/gitlab.js
 gjs -m tests/models.js
 gjs -m tests/updates.js          # when an update check is due, which update is shown
-gjs -m tests/signin-app.js       # which sign-in app is used, sign-out on a change, not-found messages
+gjs -m tests/signin-app.js       # which sign-in app is used, not-found messages
 gjs -m tests/secrets.js          # splitting an account between settings and the credential store
+gjs -m tests/accounts.js         # saved accounts: add, switch, remove, one active
+gjs -m tests/generation.js       # a list render never writes after a newer one started
 python3 -m unittest tests/test_update_manifest.py   # the updater's latest.json
 cargo test --manifest-path src-tauri/Cargo.toml --lib   # Rust side: model folders, git (needs dist/web: run tools/build_web.py once)
 

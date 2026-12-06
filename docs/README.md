@@ -307,11 +307,10 @@ found. Linking is never automatic; an empty box unlinks it.
 
 ## Signing in to GitHub and GitLab
 
-KiVi works with GitHub and with GitLab (gitlab.com), signed in to one of them
-at a time. **Sign in** in the account menu asks which, with each forge's logo
+KiVi works with GitHub and with GitLab (gitlab.com). It can keep several
+accounts, but uses one at a time (see *Several accounts* below). **Sign in** in the account menu asks which, with each forge's logo
 (loaded from GitHub and GitLab themselves: KiVi doesn't ship their logos, so
-offline the buttons show only the names); signing in to the other one later
-signs you out of the first, and the dialog says so. Projects added with
+offline the buttons show only the names). Projects added with
 **Remote project…** from either forge stay in the gallery and the lists
 whoever you're signed in as (public ones work signed out), with a GitLab tag
 on GitLab projects. In GitLab's words a pull
@@ -366,14 +365,45 @@ application*, any name and redirect URI, **Confidential unticked**, scopes
   minutes); a big repository is listed 100 files per request.
 - Only gitlab.com for now, not self-hosted GitLab servers.
 
+### Several accounts
+
+For example a personal and a work account. **Add account…** in the account
+menu runs the normal sign-in; the account you were using stays saved, and the
+new one becomes active. The menu then lists the others as **Switch to
+*login* (GitHub)** (or GitLab): switching changes what the gallery, pull requests and issues
+show to that account's, and renews its token if it has expired. **Sign out of
+*login*** removes that account (the next saved one becomes active).
+
+- Only one account is active, so no view ever mixes two identities.
+  Repositories that only one account can see disappear while the other is
+  active.
+- Each account remembers the sign-in app it used (*Your own sign-in app*), so
+  a personal account can use your own app and a work account the
+  organisation's. Settings → Sign-in app only decides the app for new
+  sign-ins.
+- GitHub approves whichever account is signed in **in your browser**: before
+  adding a different one, sign in to it on github.com first, or use a private
+  window. The sign-in dialog reminds you. Signing in again as an account that
+  is already saved updates it instead of adding a duplicate.
+- If your sign-in app is private (Settings says so), adding an account that
+  doesn't own it ends at GitHub's "page not found" install page: before the
+  code step KiVi warns and offers **Choose another app…**. Make the app public
+  (*Any account*) or pick an app owned by that account, then add it.
+- Pushes use the active account (the Push dialog says "as *login*"). Projects
+  you added (Remote project…) and local copies are yours, not an
+  account's, so they stay whoever is active; one the active account can't see
+  shows the usual "not found" note.
+- Each saved account has its own credential-store item
+  (its own item, named `github:login`).
+
 ### Where KiVi keeps your sign-in
 
 On the desktop app the tokens (access and refresh) are kept in your system's
 credential store, not in KiVi's settings file: the **Keychain** on macOS,
 **Credential Manager** on Windows, the **Secret Service** (GNOME Keyring,
-KDE Wallet's bridge) on Linux. Each forge's sign-in has its own item (service
-`app.kivi.desktop`, named `github` or `gitlab`), and writing one never touches
-the other. Settings → **Sign-in** also says whether the
+KDE Wallet's bridge) on Linux. Each account has its own item (service
+`app.kivi.desktop`, named `github`, or `github:login` for a saved account), and
+writing one never touches another. Settings → **Sign-in** also says whether the
 store is in use.
 
 - **Signing out** deletes the account's item. To remove it by hand: Keychain
@@ -386,8 +416,9 @@ store is in use.
   with the tokens in its own storage, and Settings says so. A sign-in is never
   lost because of it.
 - **macOS asks for keychain access after an update:** the first time the new
-  version starts it asks for your login password to read your sign-in.
-  Choose **Always Allow** (*Allow* only lets it once, so you'd be
+  version starts it asks for your login password to read the active account's
+  item, and once more for each other saved account the first time you switch to
+  it. Choose **Always Allow** each time (*Allow* only lets it once, so you'd be
   asked again at the next start). KiVi reads each item once per run, however
   many windows or pages are open. Why: KiVi is only ad-hoc signed, so every new
   build is a different program to macOS, and Apple's support pages say an
@@ -420,7 +451,7 @@ For GitHub (about five minutes, free):
    **GitHub Apps** → **New GitHub App** (github.com/settings/apps/new).
 2. **GitHub App name**: unique on GitHub, for example `kivi-<your-name>`. The
    address of its page is the name in lower case with `-` for spaces
-   (`github.com/apps/kivi-your-name`): that is the *URL name*. **Homepage URL**:
+   (`github.com/apps/kivi-your-name`): that is the *URL name* (KiVi's field *App URL name*). **Homepage URL**:
    anything, for example the KiVi repository. Tick **Enable Device Flow**.
    Untick webhook **Active**. No callback URL is needed (it's ignored by
    device flow).
@@ -439,10 +470,12 @@ For GitHub (about five minutes, free):
 5. **Create GitHub App**, then copy the **Client ID** from its settings page
    (not the App ID: they're different numbers) and the URL name.
 6. In KiVi: account menu → **Settings** → **Sign-in app** → tick *Use my own
-   GitHub App*, paste both, **Save**. If you were signed in with another app,
-   KiVi signs you out of GitHub (a token belongs to the app that issued it):
-   that's the "Signed out of GitHub" message.
-7. Sign in again. When it offers **Install on GitHub**, pick *Only select
+   GitHub App*, paste the Client ID into *Client ID* and the URL name into *App
+   URL name*, **Save**. The app is used for **new** sign-ins:
+   an account already signed in keeps the app its token came from (a token
+   belongs to the app that issued it), so sign in again to use your app.
+7. Sign in (account menu → **Add account…** if you're already signed in with
+   another app: that account stays saved). When it offers **Install on GitHub**, pick *Only select
    repositories* and choose the ones KiVi should read. They appear in Projects.
    **Repository access** in the account menu reopens that page later.
 
@@ -450,8 +483,8 @@ For GitLab the same box exists: tick *Use my own GitLab OAuth application* and
 paste its Application ID (created as in GitLab above: **Confidential**
 unticked, scopes **api** and **write_repository**).
 
-To go back to KiVi's built-in app, untick the box and Save (you're signed out
-once more if the build has a built-in app). KiVi doesn't ask for a token anywhere: signing in is still the
+To go back to KiVi's built-in app for new sign-ins, untick the box and Save.
+KiVi doesn't ask for a token anywhere: signing in is still the
 only way to give access.
 
 #### Repositories shared with you
@@ -472,9 +505,17 @@ with. Three ways:
 2. **The owner's app**: the owner creates an app as above (*Any account* if you
    also want your own repositories), installs it on their repository and tells
    you its Client ID and URL name; you choose it in Settings → Sign-in app.
-   Trust stays with the owner. You can only use one app at a time.
+   Trust stays with the owner. Each account keeps the app it was signed in with,
+   so your own account and this one can both stay saved: pick the owner's app in
+   Settings → Sign-in app, then **Add account…** (see *Several accounts*).
 3. **An organisation** (the way for teams): keep the repository in a GitHub
-   organisation you both belong to; see *For organisations* below.
+   organisation you both belong to; an organisation owner installs one private
+   app on it and everyone chooses that app (see *For organisations* below).
+
+Which one: (1) for a single repository, quickly; (2) when the owner is happy
+to run an app; (3) for a team. GitLab has no apps to install: being a member
+of the project (Reporter or above) is enough. **Copy install link** appears in
+both Remote project… and Link to remote…
 
 #### For organisations
 
@@ -498,8 +539,9 @@ with. Three ways:
 
 - **Install on GitHub shows "page not found"**: the app you sign in with is
   private and you aren't its owner: make it public or use your own app
-  (above). In KiVi 0.3.0 the link pointed to a wrong address; install KiVi's
-  App from
+  (above). KiVi warns you when GitHub says the app is private; **Install
+  anyway** is only for the app's owner. In KiVi 0.3.0 the link pointed to a
+  wrong address; install KiVi's App from
   [its page](https://github.com/apps/kivi-kicad-source-control-viewer/installations/new)
   instead, or update KiVi.
 - **macOS asks for keychain access after an update:** see *Where KiVi keeps your sign-in*; choose *Always Allow*.

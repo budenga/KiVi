@@ -205,14 +205,39 @@ README doesn't: conventions, environment and pitfalls.
   (`migrate`, ui.js). An account whose `auth.token` isn't its token (pasted by
   earlier versions) is removed when a page loads. Tokens are refreshed by
   `ensureFreshToken(f)` (timer, page load, window focus).
-- **One forge signed in at a time** (the user's choice): a successful sign-in
-  replaces `accounts` with that forge's alone (the code step says it signs you
-  out of the other); `migrate` (ui.js) keeps the newest (`auth.signedInAt`) if
-  settings hold more; `signedInForge()` (ui.js) names it. The account menu:
-  signed out "Sign in" (→ `chooseForge()`, tauri.js: a tile per forge with its
-  logo and name) + Settings; signed in, that account's profile, Repository
-  access (GitHub App), Settings, then Sign out. `kivi:signin` with
-  `detail.forge` (an id) skips the chooser; without it the chooser opens.
+- **Several saved accounts, one active at a time** (the user's design, built
+  on the maintainer's "one forge at a time" rule, which becomes "one *active*
+  account": no view merges identities). `accounts[forgeId]` is still the ACTIVE
+  account (so `tokenFor`, `signedInForge`, refresh and every caller are
+  unchanged); the others are `savedAccounts[forgeId][login]`. An account is
+  `{login, app: {clientId, slug, source}, token, auth}`; `app` is the sign-in
+  app that issued the token and is what refresh, Repository access and the
+  not-found messages use (`activeApp(f)`), while Settings → Sign-in app
+  (`customApps`) only decides the app for NEW sign-ins (so there is no
+  sign-out on an app change). Pure logic in `src/desktop/accounts-logic.js`
+  (`addAccount` parks the previous active account, or replaces a saved one with
+  the same login case-insensitively; `activate`, `removeAccount` = next most
+  recent saved becomes active, `removeActive`); tauri.js `signInTo` fetches the
+  login after the device flow (`f.user`), `switchAccount`;
+  an account whose login can't be read is dropped, not saved, when another
+  signs in; legacy accounts get `login`/`app` filled in by account.js
+  `rememberAccount` once the profile loads. Credential-store items (one per account): `<forge>`
+  for the active account, `<forge>:<login>` for saved ones, the latter read only
+  when the user switches to it (`switchAccount` → `loadAccountSecret`; a switch
+  moves the items: the saved one becomes `<forge>`, the previous active is parked
+  as `<forge>:<login>`) (rust names
+  validated; `secrets-logic.js` `entries`/`setEntry` treat both). Account menu:
+  active account first, `Switch to <login> (<forge>)` items, `Add account…`
+  (the dialog reminds that the forge approves the account signed in in the
+  browser), `Sign out of <login>`. Data between accounts: the gallery, PR and
+  issue lists come from the active account's API answers; the caches
+  (`kivi.projectIndex`, `kivi.kicadRepos`, `kivi-thumbs`, sessionStorage
+  facts) are only consulted for repositories those answers list, so a private
+  repository of one account never shows for another (checked in projects.js
+  `listRepos`); `watchRepos`/`hiddenRepos`/`localCopies` stay global.
+  `kivi:signin` with `detail.forge` (an id) skips the chooser. Tested:
+  `tests/accounts.js`, the browser pane with the Tauri mock, and by hand on
+  macOS with two real GitHub accounts (2026-12-01, before Settings had panes).
 - Forge logos are **never shipped** (the user's choice; GitLab's artwork is CC
   BY-NC-SA, not GPL-compatible): `forge.web.logo` is loaded at run time
   (GitHub's white mark from github.githubassets.com, GitLab's
@@ -237,10 +262,8 @@ README doesn't: conventions, environment and pitfalls.
   `src/desktop/signin-app.js`): custom → built-in → the one entered in the
   dialog (`githubAppClientId` etc., never migrated into `customApps`); the
   slug always comes from the same source as the client ID. A token belongs to
-  its app, so `dropStaleAccount(f)` signs out of a forge when the account's
-  `auth.clientId` differs from the one in use (after Save, and at page load
-  before the first refresh; accounts without a recorded app stay: `auth: null`
-  ones are already dropped by the pasted-token cleanup). A custom app
+  its app, so each saved account remembers its own (`account.app`, see Several
+  saved accounts) and changing the setting signs nobody out. A custom app
   that GitHub doesn't know is never deleted (unlike an entered one).
   `forge.appIsPublic(slug)` (no token; cached in sessionStorage only when
   GitHub answered) drives the sign-in dialog's `private` step: built-in app,
@@ -251,7 +274,7 @@ README doesn't: conventions, environment and pitfalls.
   cases in `notFoundCase`) word the 404 of Remote project… and Link to
   remote…, including "Copy install link for the owner" for repositories
   someone else owns. User guide: `docs/README.md` → Your own sign-in app.
-  Roadmap (managed config, GHES, SAML, several accounts) is not implemented.
+  Roadmap (managed config, GHES, SAML) is not implemented.
 - **Tokens in the OS credential store** (`src-tauri/src/secrets.rs`, `keyring`
   3: Keychain / Credential Manager / Secret Service). One item per account on
   every OS: service `app.kivi.desktop`, name `<forge>` (later
@@ -701,8 +724,10 @@ gjs -m tests/review.js                       # GitHub adapter and forge interfac
 gjs -m tests/gitlab.js                       # GitLab adapter, mocked
 gjs -m tests/models.js                       # 3D model path resolution order
 gjs -m tests/updates.js                      # update check throttle, skip, switched off
-gjs -m tests/signin-app.js                   # sign-in app choice, sign-out on change, not-found cases
+gjs -m tests/signin-app.js                   # sign-in app choice, not-found cases
 gjs -m tests/secrets.js                      # account split between settings and the credential store
+gjs -m tests/accounts.js                     # saved accounts, one active
+gjs -m tests/generation.js                   # render guard (lists of a previous account never land)
 python3 -m unittest tests/test_update_manifest.py   # the updater's latest.json writer
 cargo test --manifest-path src-tauri/Cargo.toml --lib   # Rust: model folders, git (needs dist/web)
 tests/smoke.sh                               # pages load cleanly, viewer opens pic_programmer (~15 s)
@@ -855,6 +880,7 @@ isn't (API 404 signed out, checked 2026-10-30). The README's quick start uses
 - No text merge of a file changed on both sides (on purpose: KiCad files
   don't merge reliably); Pull offers moving the commits to a new branch instead.
 - No code signing, notarisation or file associations.
+- Using two accounts at once (only one is active; the design keeps it so).
 - Organisation rollout beyond "an org-owned app" and an internal build: managed
   settings files for IT, GitHub Enterprise Server / `*.ghe.com` hosts, SAML SSO
   messages (`X-GitHub-SSO`), several accounts at once.
